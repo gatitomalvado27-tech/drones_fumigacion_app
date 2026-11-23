@@ -205,6 +205,24 @@ void main() {
       final egresos = movs.where((m) => m.tipo == 'EGRESO').fold<double>(0, (a, b) => a + b.monto);
       expect(ingresos - egresos, 915000);
     });
+
+    test('CREDITOS está disponible y TransaccionModel guarda pilotoNombre', () {
+      expect(TransaccionModel.categoriasEgreso.contains('CREDITOS'), isTrue);
+      expect(TransaccionModel.categoriasTodas.contains('CREDITOS'), isTrue);
+
+      final movPiloto = TransaccionModel(
+        tipo: 'EGRESO',
+        categoria: 'PILOTO',
+        monto: 150000,
+        descripcion: 'Pago comisión vuelo',
+        pilotoNombre: 'Carlos Pérez',
+        fecha: DateTime(2026, 11, 22),
+      );
+
+      final restaurado = TransaccionModel.fromMap('t3', movPiloto.toMap());
+      expect(restaurado.categoria, 'PILOTO');
+      expect(restaurado.pilotoNombre, 'Carlos Pérez');
+    });
   });
 
   group('Personalización de paletas de colores', () {

@@ -1058,13 +1058,18 @@ class _AgendaScreenState extends State<AgendaScreen> {
                           icon: const Icon(Icons.picture_as_pdf, size: 18),
                           label: const Text('Estado Cuenta PDF', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
                           onPressed: () {
-                            final serviciosConSaldo = servicios
-                                .where((s) => s.estado != 'CANCELADO' && !s.pagado && s.saldoPendiente > 0)
-                                .toList();
-                            final listaParaPdf = serviciosConSaldo.isNotEmpty ? serviciosConSaldo : serviciosOrdenados;
+                            final completados = servicios
+                                .where((s) => s.estado == 'COMPLETADO')
+                                .toList()
+                              ..sort((a, b) => a.fecha.compareTo(b.fecha));
+                            final activosNoCancelados = servicios
+                                .where((s) => s.estado != 'CANCELADO')
+                                .toList()
+                              ..sort((a, b) => a.fecha.compareTo(b.fecha));
+                            final listaParaPdf = completados.isNotEmpty ? completados : activosNoCancelados;
                             if (listaParaPdf.isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Este cliente aún no tiene servicios para generar estado de cuenta.')),
+                                const SnackBar(content: Text('Este cliente aún no tiene programaciones completadas para generar estado de cuenta.')),
                               );
                               return;
                             }

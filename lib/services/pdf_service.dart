@@ -552,18 +552,27 @@ class PdfService {
 
     final now = DateTime.now();
 
+    // Priorizar programaciones completadas ordenadas cronológicamente;
+    // si aún no hay completadas, usar las activas (no canceladas).
+    final completados = serviciosCliente
+        .where((s) => s.estado == 'COMPLETADO')
+        .toList()
+      ..sort((a, b) => a.fecha.compareTo(b.fecha));
+    final listaFinal = completados.isNotEmpty
+        ? completados
+        : (serviciosCliente.where((s) => s.estado != 'CANCELADO').toList()
+          ..sort((a, b) => a.fecha.compareTo(b.fecha)));
+
     double totalFacturado = 0;
     double totalAbonado = 0;
     double totalSaldoPendiente = 0;
     double totalHectareas = 0;
 
-    for (var s in serviciosCliente) {
-      if (s.estado != 'CANCELADO') {
-        totalFacturado += s.precioTotal;
-        totalAbonado += s.totalAbonado;
-        totalSaldoPendiente += s.saldoPendiente;
-        totalHectareas += s.hectareas;
-      }
+    for (var s in listaFinal) {
+      totalFacturado += s.precioTotal;
+      totalAbonado += s.totalAbonado;
+      totalSaldoPendiente += s.saldoPendiente;
+      totalHectareas += s.hectareas;
     }
 
     pdf.addPage(
@@ -633,7 +642,12 @@ class PdfService {
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
-                    pw.Text('Servicios Registrados: ${serviciosCliente.length}', style: pw.TextStyle(font: fontMedium, fontSize: 9.5)),
+                    pw.Text(
+                      completados.isNotEmpty
+                          ? 'Programaciones Completadas: ${listaFinal.length}'
+                          : 'Programaciones Registradas: ${listaFinal.length}',
+                      style: pw.TextStyle(font: fontBold, fontSize: 9.5, color: verdeOscuro),
+                    ),
                     pw.Text('Hectáreas Totales: ${totalHectareas.toStringAsFixed(1)} Ha', style: pw.TextStyle(fontSize: 9.5, color: textoSecundario)),
                     if (saldoAFavorFinal > 0) ...[
                       pw.SizedBox(height: 3),
@@ -667,32 +681,55 @@ class PdfService {
 
           pw.SizedBox(height: 16),
 
-          // TABLA DETALLADA DE SERVICIOS Y DEUDAS
-          pw.Text('DETALLE DE SERVICIOS Y CUENTAS POR COBRAR', style: pw.TextStyle(font: fontBold, fontSize: 11, color: textoOscuro)),
+          // TABLA DETALLADA DE PROGRAMACIONES COMPLETADAS Y TOTAL GENERAL
+          pw.Text(
+            completados.isNotEmpty
+                ? 'RECUENTO DE PROGRAMACIONES COMPLETADAS (${listaFinal.length})'
+                : 'DETALLE DE PROGRAMACIONES Y CUENTAS POR COBRAR (${listaFinal.length})',
+            style: pw.TextStyle(font: fontBold, fontSize: 11, color: textoOscuro),
+          ),
           pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
             border: pw.TableBorder.all(color: grisBorde, width: 0.5),
-            headerStyle: pw.TextStyle(font: fontBold, fontSize: 9, color: PdfColors.white),
+            headerStyle: pw.TextStyle(font: fontBold, fontSize: 8.5, color: PdfColors.white),
             headerDecoration: const pw.BoxDecoration(color: verdePrimario),
-            cellStyle: const pw.TextStyle(fontSize: 8.5),
+            cellStyle: const pw.TextStyle(fontSize: 8.2),
             cellAlignment: pw.Alignment.centerLeft,
-            headers: ['Fecha', 'Cultivo', 'Ha', 'Total Facturado', 'Abonado', 'Saldo Deudor', 'Estado'],
-            data: serviciosCliente.map((s) {
-              final fechaFmt = DateFormat('dd/MM/yyyy').format(s.fecha);
-              final estadoCobro = s.pagado
-                  ? 'PAGADO'
-                  : (s.totalAbonado > 0 ? 'CON ABONO' : 'PENDIENTE');
+            headers: ['#', 'Fecha', 'Cultivo / Servicio', 'Ha', 'Total', 'Abonado', 'Saldo', 'Estado'],
+            data: [
+              ...List.generate(listaFinal.length, (i) {
+                final s = listaFinal[i];
+                final fechaFmt = DateFormat('dd/MM/yyyy').format(s.fecha);
+                final estadoCobro = s.pagado
+                    ? 'PAGADO'
+                    : (s.totalAbonado > 0 ? 'CON ABONO' : 'PENDIENTE');
+                final detalleServicio = s.tipoAplicacion.isNotEmpty
+                    ? '${s.cultivo} (${s.tipoAplicacion})'
+                    : s.cultivo;
 
-              return [
-                fechaFmt,
-                s.cultivo,
-                '${s.hectareas} Ha',
-                _currencyFormat.format(s.precioTotal),
-                _currencyFormat.format(s.totalAbonado),
-                _currencyFormat.format(s.saldoPendiente),
-                estadoCobro,
-              ];
-            }).toList(),
+                return [
+                  '${i + 1}',
+                  fechaFmt,
+                  detalleServicio,
+                  '${s.hectareas.toStringAsFixed(1)} Ha',
+                  _currencyFormat.format(s.precioTotal),
+                  _currencyFormat.format(s.totalAbonado),
+                  _currencyFormat.format(s.saldoPendiente),
+                  estadoCobro,
+                ];
+              }),
+              // FILA CONSOLIDADA DE TOTALES
+              [
+                '',
+                'TOTAL',
+                '${listaFinal.length} programaci${listaFinal.length == 1 ? 'ón' : 'ones'}',
+                '${totalHectareas.toStringAsFixed(1)} Ha',
+                _currencyFormat.format(totalFacturado),
+                _currencyFormat.format(totalAbonado),
+                _currencyFormat.format(totalSaldoPendiente),
+                totalSaldoPendiente > 0 ? 'PENDIENTE' : 'AL DÍA',
+              ],
+            ],
           ),
 
           pw.SizedBox(height: 16),

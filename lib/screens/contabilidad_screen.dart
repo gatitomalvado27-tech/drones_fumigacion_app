@@ -9,6 +9,7 @@ import '../models/transaccion_model.dart';
 import '../models/servicio_model.dart';
 import '../models/deuda_model.dart';
 import '../models/cliente_model.dart';
+import '../models/piloto_model.dart';
 import '../services/pdf_service.dart';
 import '../services/notification_service.dart';
 import '../services/contabilidad_auto_service.dart';
@@ -2125,6 +2126,20 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
                       decoration: BoxDecoration(color: primary, shape: BoxShape.circle),
                     ),
                     Text('Cat: ${trans.categoria}', style: TextStyle(fontSize: 11, color: onSurfaceVariant)),
+                    if (trans.pilotoNombre != null && trans.pilotoNombre!.trim().isNotEmpty) ...[
+                      Text('•', style: TextStyle(fontSize: 11, color: onSurfaceVariant)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Piloto: ${trans.pilotoNombre}',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: primary),
+                        ),
+                      ),
+                    ],
                     Text('•', style: TextStyle(fontSize: 11, color: onSurfaceVariant)),
                     Text('Tipo: ${trans.tipo}', style: TextStyle(fontSize: 11, color: onSurfaceVariant)),
                     Container(
@@ -3406,9 +3421,163 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
     );
   }
 
+  Future<String?> _seleccionarPilotoMovimientoDialog(
+    BuildContext context, {
+    String? pilotoActual,
+  }) async {
+    final snap = await FirebaseFirestore.instance.collection('pilotos').get();
+    final pilotos = snap.docs
+        .map((d) => PilotoModel.fromMap(d.id, d.data()))
+        .where((p) => p.nombre.trim().isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase()));
+
+    if (!context.mounted) return pilotoActual;
+
+    final manualCtrl = TextEditingController(text: pilotoActual ?? '');
+
+    final elegido = await showDialog<String>(
+      context: context,
+      builder: (pCtx) {
+        final primary = AgroTheme.getPrimary(pCtx);
+        final text = AgroTheme.getText(pCtx);
+        final subtext = AgroTheme.getSubtext(pCtx);
+        final border = AgroTheme.getBorder(pCtx);
+
+        return AlertDialog(
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: primary.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.badge_outlined, color: primary, size: 22),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Seleccionar Piloto',
+                      style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold, color: text),
+                    ),
+                    Text(
+                      '¿Qué piloto realizó este movimiento?',
+                      style: TextStyle(fontSize: 11.5, color: subtext),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (pilotos.isNotEmpty) ...[
+                    for (final p in pilotos) ...[
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => Navigator.pop(pCtx, p.nombre),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: (pilotoActual == p.nombre)
+                                ? primary.withValues(alpha: 0.14)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: (pilotoActual == p.nombre)
+                                  ? primary
+                                  : border.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 16,
+                                backgroundColor: p.color.withValues(alpha: 0.2),
+                                child: Text(
+                                  p.nombre.trim().isNotEmpty ? p.nombre.trim()[0].toUpperCase() : 'P',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: p.color,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      p.nombre,
+                                      style: TextStyle(fontWeight: FontWeight.bold, color: text, fontSize: 13.5),
+                                    ),
+                                    if (p.telefono.isNotEmpty || p.licencia.isNotEmpty)
+                                      Text(
+                                        [
+                                          if (p.telefono.isNotEmpty) p.telefono,
+                                          if (p.licencia.isNotEmpty) 'Lic: ${p.licencia}',
+                                        ].join(' • '),
+                                        style: TextStyle(fontSize: 11, color: subtext),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (pilotoActual == p.nombre)
+                                Icon(Icons.check_circle_rounded, color: primary, size: 18),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                    const Divider(height: 18),
+                  ],
+                  TextField(
+                    controller: manualCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'O escribir nombre del piloto',
+                      hintText: 'Ej: Carlos Pérez',
+                      prefixIcon: Icon(Icons.person_outline, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(pCtx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final nombre = manualCtrl.text.trim();
+                Navigator.pop(pCtx, nombre.isNotEmpty ? nombre : null);
+              },
+              child: const Text('Confirmar'),
+            ),
+          ],
+        );
+      },
+    );
+
+    manualCtrl.dispose();
+    return elegido;
+  }
+
   void _mostrarDialogoGastoRapido(BuildContext context) {
     double monto = 0;
     String categoria = 'COMBUSTIBLE';
+    String? pilotoSeleccionado;
     String descripcion = '';
     String observaciones = '';
     DateTime fechaGasto = DateTime.now();
@@ -3429,9 +3598,73 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
                   items: TransaccionModel.categoriasEgreso
                       .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                       .toList(),
-                  onChanged: (val) => setMState(() => categoria = val!),
+                  onChanged: (val) async {
+                    if (val == null) return;
+                    setMState(() => categoria = val);
+                    if (val == 'PILOTO') {
+                      final elegido = await _seleccionarPilotoMovimientoDialog(
+                        context,
+                        pilotoActual: pilotoSeleccionado,
+                      );
+                      if (elegido != null) {
+                        setMState(() => pilotoSeleccionado = elegido);
+                      }
+                    }
+                  },
                   decoration: const InputDecoration(labelText: 'Categoría de Egreso'),
                 ),
+                if (categoria == 'PILOTO') ...[
+                  const SizedBox(height: 10),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () async {
+                      final elegido = await _seleccionarPilotoMovimientoDialog(
+                        context,
+                        pilotoActual: pilotoSeleccionado,
+                      );
+                      if (elegido != null) {
+                        setMState(() => pilotoSeleccionado = elegido);
+                      }
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.badge_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              pilotoSeleccionado != null && pilotoSeleccionado!.isNotEmpty
+                                  ? 'Piloto: $pilotoSeleccionado'
+                                  : 'Toca para elegir piloto',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: Theme.of(context).colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            'Cambiar',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 TextField(
                   decoration: const InputDecoration(labelText: 'Valor del Gasto (\$)'),
@@ -3444,7 +3677,11 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
                     labelText: 'Descripción / Concepto',
                     hintText: categoria == 'INTERESES'
                         ? 'Ej: Intereses préstamo banco / tarjeta'
-                        : 'Ej: Gasolina generador',
+                        : (categoria == 'CREDITOS'
+                            ? 'Ej: Cuota crédito equipo / banco'
+                            : (categoria == 'PILOTO'
+                                ? 'Ej: Pago nómina / comisión de vuelo'
+                                : 'Ej: Gasolina generador')),
                   ),
                   onChanged: (v) => descripcion = v,
                 ),
@@ -3499,12 +3736,19 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
               style: ElevatedButton.styleFrom(backgroundColor: AgroTheme.getError(context), foregroundColor: Colors.white),
               onPressed: () async {
                 if (monto > 0) {
+                  final descFinal = descripcion.trim().isNotEmpty
+                      ? descripcion.trim()
+                      : (categoria == 'PILOTO' && pilotoSeleccionado != null && pilotoSeleccionado!.isNotEmpty
+                          ? 'Movimiento Piloto - $pilotoSeleccionado'
+                          : 'Gasto de $categoria');
                   await FirebaseFirestore.instance.collection('transacciones').add({
                     'tipo': 'EGRESO',
                     'categoria': categoria,
                     'monto': monto,
-                    'descripcion': descripcion.trim().isNotEmpty ? descripcion.trim() : 'Gasto de $categoria',
+                    'descripcion': descFinal,
                     if (observaciones.trim().isNotEmpty) 'observaciones': observaciones.trim(),
+                    if (categoria == 'PILOTO' && pilotoSeleccionado != null && pilotoSeleccionado!.isNotEmpty)
+                      'pilotoNombre': pilotoSeleccionado,
                     'fecha': fechaGasto.toIso8601String(),
                     'metodoPago': metodoPago,
                   });
@@ -4112,6 +4356,7 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
 
     String tipo = transExistente?.tipo ?? 'INGRESO';
     String categoria = transExistente?.categoria ?? 'SERVICIO';
+    String? pilotoSeleccionado = transExistente?.pilotoNombre;
     double monto = transExistente?.monto ?? 0;
     String descripcion = transExistente?.descripcion ?? '';
     String observaciones = transExistente?.observaciones ?? '';
@@ -4151,9 +4396,73 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
                         items: categorias
                             .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                             .toList(),
-                        onChanged: (val) => setModalState(() => categoria = val!),
+                        onChanged: (val) async {
+                          if (val == null) return;
+                          setModalState(() => categoria = val);
+                          if (val == 'PILOTO') {
+                            final elegido = await _seleccionarPilotoMovimientoDialog(
+                              context,
+                              pilotoActual: pilotoSeleccionado,
+                            );
+                            if (elegido != null) {
+                              setModalState(() => pilotoSeleccionado = elegido);
+                            }
+                          }
+                        },
                         decoration: const InputDecoration(labelText: 'Categoría'),
                       ),
+                      if (categoria == 'PILOTO') ...[
+                        const SizedBox(height: 10),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () async {
+                            final elegido = await _seleccionarPilotoMovimientoDialog(
+                              context,
+                              pilotoActual: pilotoSeleccionado,
+                            );
+                            if (elegido != null) {
+                              setModalState(() => pilotoSeleccionado = elegido);
+                            }
+                          },
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.badge_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    pilotoSeleccionado != null && pilotoSeleccionado!.isNotEmpty
+                                        ? 'Piloto: $pilotoSeleccionado'
+                                        : 'Toca para elegir piloto',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: Theme.of(context).colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  'Cambiar',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
                         initialValue: TransaccionModel.metodosPagoMap.containsKey(metodoPago) ? metodoPago : 'EFECTIVO',
@@ -4243,6 +4552,8 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
                           'monto': monto,
                           'descripcion': descripcion,
                           if (observaciones.isNotEmpty) 'observaciones': observaciones,
+                          if (categoria == 'PILOTO' && pilotoSeleccionado != null && pilotoSeleccionado!.isNotEmpty)
+                            'pilotoNombre': pilotoSeleccionado,
                           'fecha': fecha.toIso8601String(),
                           'metodoPago': metodoPago,
                         });
@@ -4253,6 +4564,7 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
                           'monto': monto,
                           'descripcion': descripcion,
                           'observaciones': observaciones,
+                          'pilotoNombre': categoria == 'PILOTO' ? (pilotoSeleccionado ?? '') : '',
                           'fecha': fecha.toIso8601String(),
                           'metodoPago': metodoPago,
                         });
@@ -4459,6 +4771,7 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
     if (c.contains('REPUESTO')) return Icons.precision_manufacturing_outlined;
     if (c.contains('SEGURO')) return Icons.security_outlined;
     if (c.contains('INTERES')) return Icons.percent_rounded;
+    if (c.contains('CREDITO') || c.contains('CRÉDITO')) return Icons.credit_score_outlined;
     return Icons.receipt_outlined;
   }
 }
