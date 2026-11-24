@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -521,6 +522,7 @@ class PdfService {
     required String fincaUbicacion,
     required List<ServicioModel> serviciosCliente,
     double? saldoAFavorCliente,
+    DateTimeRange? rangoFechas,
   }) async {
     final pdf = pw.Document();
 
@@ -552,16 +554,18 @@ class PdfService {
 
     final now = DateTime.now();
 
-    // Priorizar programaciones completadas ordenadas cronológicamente;
-    // si aún no hay completadas, usar las activas (no canceladas).
-    final completados = serviciosCliente
-        .where((s) => s.estado == 'COMPLETADO')
+    // Mostrar todas las programaciones activas (no canceladas) del rango,
+    // ordenadas cronológicamente y diferenciando completadas vs programadas.
+    final listaFinal = serviciosCliente
+        .where((s) => s.estado != 'CANCELADO')
         .toList()
       ..sort((a, b) => a.fecha.compareTo(b.fecha));
-    final listaFinal = completados.isNotEmpty
-        ? completados
-        : (serviciosCliente.where((s) => s.estado != 'CANCELADO').toList()
-          ..sort((a, b) => a.fecha.compareTo(b.fecha)));
+    final countCompletados = listaFinal.where((s) => s.estado == 'COMPLETADO').length;
+    final countProgramados = listaFinal.length - countCompletados;
+
+    final String textoPeriodo = rangoFechas != null
+        ? '${DateFormat('dd/MM/yyyy').format(rangoFechas.start)} - ${DateFormat('dd/MM/yyyy').format(rangoFechas.end)}'
+        : 'Histórico completo';
 
     double totalFacturado = 0;
     double totalAbonado = 0;
@@ -643,9 +647,12 @@ class PdfService {
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
                     pw.Text(
-                      completados.isNotEmpty
-                          ? 'Programaciones Completadas: ${listaFinal.length}'
-                          : 'Programaciones Registradas: ${listaFinal.length}',
+                      'Período: $textoPeriodo',
+                      style: pw.TextStyle(font: fontMedium, fontSize: 8.5, color: textoSecundario),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      'Completadas: $countCompletados  •  Programadas: $countProgramados',
                       style: pw.TextStyle(font: fontBold, fontSize: 9.5, color: verdeOscuro),
                     ),
                     pw.Text('Hectáreas Totales: ${totalHectareas.toStringAsFixed(1)} Ha', style: pw.TextStyle(fontSize: 9.5, color: textoSecundario)),
@@ -681,25 +688,26 @@ class PdfService {
 
           pw.SizedBox(height: 16),
 
-          // TABLA DETALLADA DE PROGRAMACIONES COMPLETADAS Y TOTAL GENERAL
+          // TABLA DETALLADA DE PROGRAMACIONES (COMPLETADAS Y PROGRAMADAS) + TOTAL GENERAL
           pw.Text(
-            completados.isNotEmpty
-                ? 'RECUENTO DE PROGRAMACIONES COMPLETADAS (${listaFinal.length})'
-                : 'DETALLE DE PROGRAMACIONES Y CUENTAS POR COBRAR (${listaFinal.length})',
-            style: pw.TextStyle(font: fontBold, fontSize: 11, color: textoOscuro),
+            'RECUENTO DE PROGRAMACIONES ($textoPeriodo • ${listaFinal.length})',
+            style: pw.TextStyle(font: fontBold, fontSize: 10.5, color: textoOscuro),
           ),
           pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
             border: pw.TableBorder.all(color: grisBorde, width: 0.5),
-            headerStyle: pw.TextStyle(font: fontBold, fontSize: 8.5, color: PdfColors.white),
+            headerStyle: pw.TextStyle(font: fontBold, fontSize: 8, color: PdfColors.white),
             headerDecoration: const pw.BoxDecoration(color: verdePrimario),
-            cellStyle: const pw.TextStyle(fontSize: 8.2),
+            cellStyle: const pw.TextStyle(fontSize: 7.8),
             cellAlignment: pw.Alignment.centerLeft,
-            headers: ['#', 'Fecha', 'Cultivo / Servicio', 'Ha', 'Total', 'Abonado', 'Saldo', 'Estado'],
+            headers: ['#', 'Fecha', 'Cultivo / Servicio', 'Ha', 'Operación', 'Total', 'Abonado', 'Saldo', 'Cobro'],
             data: [
               ...List.generate(listaFinal.length, (i) {
                 final s = listaFinal[i];
                 final fechaFmt = DateFormat('dd/MM/yyyy').format(s.fecha);
+                final estadoOp = s.estado == 'COMPLETADO'
+                    ? 'COMPLETADO'
+                    : (s.estado == 'EN_PROCESO' ? 'EN PROCESO' : 'PROGRAMADO');
                 final estadoCobro = s.pagado
                     ? 'PAGADO'
                     : (s.totalAbonado > 0 ? 'CON ABONO' : 'PENDIENTE');
@@ -711,7 +719,8 @@ class PdfService {
                   '${i + 1}',
                   fechaFmt,
                   detalleServicio,
-                  '${s.hectareas.toStringAsFixed(1)} Ha',
+                  s.hectareas.toStringAsFixed(1),
+                  estadoOp,
                   _currencyFormat.format(s.precioTotal),
                   _currencyFormat.format(s.totalAbonado),
                   _currencyFormat.format(s.saldoPendiente),
@@ -722,8 +731,9 @@ class PdfService {
               [
                 '',
                 'TOTAL',
-                '${listaFinal.length} programaci${listaFinal.length == 1 ? 'ón' : 'ones'}',
-                '${totalHectareas.toStringAsFixed(1)} Ha',
+                '${listaFinal.length} ($countCompletados comp / $countProgramados prog)',
+                totalHectareas.toStringAsFixed(1),
+                '',
                 _currencyFormat.format(totalFacturado),
                 _currencyFormat.format(totalAbonado),
                 _currencyFormat.format(totalSaldoPendiente),

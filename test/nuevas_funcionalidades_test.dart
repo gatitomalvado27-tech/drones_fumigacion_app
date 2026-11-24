@@ -9,6 +9,8 @@ import 'package:drones_fumigacion_app/models/transaccion_model.dart';
 import 'package:drones_fumigacion_app/services/agenda_validacion_service.dart';
 import 'package:drones_fumigacion_app/services/balance_mensual_auto_service.dart';
 import 'package:drones_fumigacion_app/theme/theme_controller.dart';
+import 'package:drones_fumigacion_app/widgets/estado_cuenta_cliente_sheet.dart';
+import 'package:drones_fumigacion_app/widgets/reprogramacion_automatica_dialog.dart';
 
 void main() {
   group('Parámetros de vuelo por cultivo', () {
@@ -308,6 +310,54 @@ void main() {
       expect(cierre.totalEgresos, 50000);
       expect(cierre.utilidadNeta, 750000);
       expect(cierre.desgloseCategorias['INTERESES'], 50000);
+    });
+  });
+
+  group('Estado de cuenta por rango y reprogramación automática', () {
+    test('Filtra programaciones completadas y programadas por rango excluyendo canceladas', () {
+      ServicioModel crear(DateTime f, String estado) => ServicioModel(
+            clienteId: 'c1',
+            clienteNombre: 'Cliente 1',
+            clienteTelefono: '300',
+            fincaUbicacion: 'Finca',
+            fecha: f,
+            hectareas: 5,
+            cultivo: 'Arroz',
+            tipoAplicacion: 'Fungicida',
+            productoQuimico: '',
+            precioPorHectarea: 50000,
+            precioTotal: 250000,
+            estado: estado,
+          );
+
+      final lista = [
+        crear(DateTime(2026, 11, 2), 'COMPLETADO'),
+        crear(DateTime(2026, 11, 15), 'COMPLETADO'),
+        crear(DateTime(2026, 11, 25), 'PROGRAMADO'),
+        crear(DateTime(2026, 11, 18), 'CANCELADO'),
+        crear(DateTime(2026, 12, 5), 'PROGRAMADO'),
+      ];
+
+      final filtrados = EstadoCuentaClienteSheet.filtrarServiciosPorRango(
+        lista,
+        DateTimeRange(start: DateTime(2026, 11, 10), end: DateTime(2026, 11, 30)),
+      );
+
+      expect(filtrados.length, 2);
+      expect(filtrados[0].estado, 'COMPLETADO');
+      expect(filtrados[1].estado, 'PROGRAMADO');
+    });
+
+    test('Fecha aleatoria en el mes respeta días no laborables', () {
+      final base = DateTime(2026, 11, 23, 8, 30);
+      final bloqueados = {'2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'};
+      final elegida = ReprogramacionAutomaticaDialog.calcularFechaAleatoriaEnMes(
+        fechaBase: base,
+        diasBloqueadosIds: bloqueados,
+      );
+      expect(elegida.year, 2026);
+      expect(elegida.month, 11);
+      expect(elegida.day, 30);
     });
   });
 }

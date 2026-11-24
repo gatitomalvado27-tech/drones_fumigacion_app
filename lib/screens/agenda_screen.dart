@@ -12,6 +12,7 @@ import '../services/pdf_service.dart';
 import '../services/notification_service.dart';
 import '../services/contabilidad_auto_service.dart';
 import '../widgets/progreso_predio_dialog.dart';
+import '../widgets/estado_cuenta_cliente_sheet.dart';
 import 'servicios_screen.dart';
 
 class AgendaScreen extends StatefulWidget {
@@ -1058,27 +1059,20 @@ class _AgendaScreenState extends State<AgendaScreen> {
                           icon: const Icon(Icons.picture_as_pdf, size: 18),
                           label: const Text('Estado Cuenta PDF', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
                           onPressed: () {
-                            final completados = servicios
-                                .where((s) => s.estado == 'COMPLETADO')
-                                .toList()
-                              ..sort((a, b) => a.fecha.compareTo(b.fecha));
-                            final activosNoCancelados = servicios
-                                .where((s) => s.estado != 'CANCELADO')
-                                .toList()
-                              ..sort((a, b) => a.fecha.compareTo(b.fecha));
-                            final listaParaPdf = completados.isNotEmpty ? completados : activosNoCancelados;
-                            if (listaParaPdf.isEmpty) {
+                            final activos = servicios.where((s) => s.estado != 'CANCELADO').toList();
+                            if (activos.isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Este cliente aún no tiene programaciones completadas para generar estado de cuenta.')),
+                                const SnackBar(content: Text('Este cliente aún no tiene programaciones para generar estado de cuenta.')),
                               );
                               return;
                             }
-                            PdfService.generarYCompartirEstadoCuentaCliente(
+                            EstadoCuentaClienteSheet.mostrar(
+                              context,
                               clienteNombre: cliente.nombre,
                               clienteCedula: cliente.cedula,
                               fincaUbicacion: cliente.ubicacion,
                               clienteTelefono: cliente.telefono,
-                              serviciosCliente: listaParaPdf,
+                              todosServiciosCliente: activos,
                               saldoAFavorCliente: cliente.saldoAFavor,
                             );
                           },

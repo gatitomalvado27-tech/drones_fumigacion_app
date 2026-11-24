@@ -22,6 +22,7 @@ import '../models/mantenimiento_equipo_model.dart';
 import '../widgets/dia_no_laborable_dialog.dart';
 import '../widgets/registro_mantenimiento_dialog.dart';
 import '../widgets/reprogramar_vuelo_dialog.dart';
+import '../widgets/reprogramacion_automatica_dialog.dart';
 import '../widgets/registro_parametros_vuelo_dialog.dart';
 import 'mantenimientos_equipos_screen.dart';
 
@@ -1598,6 +1599,9 @@ class _CronogramaScreenState extends State<CronogramaScreen> {
                             ),
                     ),
                   );
+                  if (context.mounted) {
+                    ReprogramacionAutomaticaDialog.mostrar(context, s);
+                  }
                 }
               },
             );

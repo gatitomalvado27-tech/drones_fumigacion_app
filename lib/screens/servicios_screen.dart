@@ -16,6 +16,7 @@ import '../widgets/progreso_predio_dialog.dart';
 import '../services/contabilidad_auto_service.dart';
 import '../services/agenda_validacion_service.dart';
 import '../widgets/reprogramar_vuelo_dialog.dart';
+import '../widgets/reprogramacion_automatica_dialog.dart';
 import '../widgets/registro_parametros_vuelo_dialog.dart';
 
 class ServiciosScreen extends StatefulWidget {
@@ -624,6 +625,9 @@ class _ServiciosScreenState extends State<ServiciosScreen> {
                 ),
         ),
       );
+      if (mounted) {
+        ReprogramacionAutomaticaDialog.mostrar(context, servicio);
+      }
     } else if (nuevoEstado == 'CANCELADO') {
       messenger.showSnackBar(
         const SnackBar(

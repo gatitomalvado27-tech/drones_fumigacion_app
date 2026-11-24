@@ -15,6 +15,7 @@ import '../services/notification_service.dart';
 import '../services/contabilidad_auto_service.dart';
 import '../services/balance_mensual_auto_service.dart';
 import '../utils/crop_helper.dart';
+import '../widgets/estado_cuenta_cliente_sheet.dart';
 import 'historial_balances_screen.dart';
 
 class ContabilidadScreen extends StatefulWidget {
@@ -4167,93 +4168,16 @@ class _ContabilidadScreenState extends State<ContabilidadScreen> with SingleTick
     }
     final double saldoTotalDebe = (totalFacturado - totalAbonado).clamp(0.0, double.infinity);
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.account_balance_wallet, color: Colors.orangeAccent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Estado de Cuenta: ${s.clienteNombre}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.orangeAccent.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.orangeAccent.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Servicios acumulados: ${serviciosCliente.length}', style: const TextStyle(fontSize: 12)),
-                      Text('Total Abonado: ${_currencyFormat.format(totalAbonado)}', style: const TextStyle(fontSize: 12, color: Colors.green)),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      const Text('Saldo Total Deudor', style: TextStyle(fontSize: 11, color: Colors.orangeAccent)),
-                      Text(
-                        _currencyFormat.format(saldoTotalDebe),
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Colors.orangeAccent),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Colors.redAccent,
-                child: Icon(Icons.picture_as_pdf, color: Colors.white, size: 20),
-              ),
-              title: const Text('Descargar / Compartir Estado de Cuenta (PDF)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: const Text('Documento formal con membrete Icaro Proagro para imprimir o enviar', style: TextStyle(fontSize: 11)),
-              onTap: () {
-                Navigator.pop(ctx);
-                PdfService.generarYCompartirEstadoCuentaCliente(
-                  clienteNombre: s.clienteNombre,
-                  clienteTelefono: s.clienteTelefono,
-                  fincaUbicacion: s.fincaUbicacion,
-                  serviciosCliente: serviciosCliente,
-                );
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: Colors.green,
-                child: Icon(Icons.chat, color: Colors.white, size: 20),
-              ),
-              title: const Text('Enviar Resumen por WhatsApp', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              subtitle: const Text('Envía al cliente el detalle claro y cortés de cuánto debe', style: TextStyle(fontSize: 11)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _enviarEstadoCuentaWhatsApp(s, serviciosCliente, totalFacturado, totalAbonado, saldoTotalDebe);
-              },
-            ),
-          ],
-        ),
-      ),
+    EstadoCuentaClienteSheet.mostrar(
+      context,
+      clienteNombre: s.clienteNombre,
+      clienteCedula: s.clienteCedula,
+      clienteTelefono: s.clienteTelefono,
+      fincaUbicacion: s.fincaUbicacion,
+      todosServiciosCliente: serviciosCliente,
+      onEnviarWhatsApp: () {
+        _enviarEstadoCuentaWhatsApp(s, serviciosCliente, totalFacturado, totalAbonado, saldoTotalDebe);
+      },
     );
   }
 
