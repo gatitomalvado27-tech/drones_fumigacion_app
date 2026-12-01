@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart' show DateTimeRange;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -14,6 +15,42 @@ import '../models/cliente_model.dart';
 import '../models/progreso_predio_model.dart';
 
 class PdfService {
+  static pw.MemoryImage? _logoCache;
+
+  /// Carga y cachea el logotipo oficial de Icaro Proagro para todos los PDFs.
+  static Future<pw.MemoryImage?> _obtenerLogoEmpresa() async {
+    if (_logoCache != null) return _logoCache;
+    try {
+      final bytes = await rootBundle.load('assets/icon/app_icon.png');
+      _logoCache = pw.MemoryImage(bytes.buffer.asUint8List());
+      return _logoCache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Bloque de marca corporativa (Logo + ICARO PROAGRO + subtítulo) para encabezados PDF.
+  static pw.Widget _buildLogoEmpresaWidget(
+    pw.MemoryImage? logo, {
+    double size = 40,
+  }) {
+    if (logo == null) return pw.SizedBox.shrink();
+    return pw.Container(
+      width: size,
+      height: size,
+      margin: const pw.EdgeInsets.only(right: 10),
+      decoration: pw.BoxDecoration(
+        borderRadius: pw.BorderRadius.circular(8),
+        border: pw.Border.all(color: const PdfColor.fromInt(0xFF059669), width: 1),
+      ),
+      child: pw.ClipRRect(
+        horizontalRadius: 7,
+        verticalRadius: 7,
+        child: pw.Image(logo, fit: pw.BoxFit.cover),
+      ),
+    );
+  }
+
   static final NumberFormat _currencyFormat = NumberFormat.currency(
     locale: 'es_CO',
     symbol: '\$',
@@ -229,6 +266,7 @@ class PdfService {
     // Cargar fuentes
     final fontBold = await PdfGoogleFonts.interBold();
     final fontRegular = await PdfGoogleFonts.interRegular();
+    final logoEmpresa = await _obtenerLogoEmpresa();
     final fontMedium = await PdfGoogleFonts.interMedium();
 
     // Colores PDF
@@ -251,11 +289,17 @@ class PdfService {
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
-                    pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 24, color: verdePrimario)),
-                    pw.Text('Tecnología Aérea y Fumigación con Drones', style: pw.TextStyle(font: fontRegular, fontSize: 10, color: textoSecundario)),
+                    _buildLogoEmpresaWidget(logoEmpresa),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 22, color: verdePrimario)),
+                        pw.Text('Tecnología Aérea y Fumigación con Drones', style: pw.TextStyle(font: fontRegular, fontSize: 9.5, color: textoSecundario)),
+                      ],
+                    ),
                   ],
                 ),
                 pw.Container(
@@ -542,6 +586,7 @@ class PdfService {
 
     final fontBold = await PdfGoogleFonts.interBold();
     final fontRegular = await PdfGoogleFonts.interRegular();
+    final logoEmpresa = await _obtenerLogoEmpresa();
     final fontMedium = await PdfGoogleFonts.interMedium();
 
     const verdePrimario = PdfColor.fromInt(0xFF059669);
@@ -590,11 +635,17 @@ class PdfService {
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
-                    pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 24, color: verdePrimario)),
-                    pw.Text('Tecnología Aérea y Fumigación Agrícola con Drones', style: pw.TextStyle(font: fontRegular, fontSize: 10, color: textoSecundario)),
+                    _buildLogoEmpresaWidget(logoEmpresa),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 22, color: verdePrimario)),
+                        pw.Text('Tecnología Aérea y Fumigación Agrícola con Drones', style: pw.TextStyle(font: fontRegular, fontSize: 9.5, color: textoSecundario)),
+                      ],
+                    ),
                   ],
                 ),
                 pw.Container(
@@ -873,6 +924,7 @@ class PdfService {
 
     final fontBold = await PdfGoogleFonts.interBold();
     final fontRegular = await PdfGoogleFonts.interRegular();
+    final logoEmpresa = await _obtenerLogoEmpresa();
 
     const verdePrimario = PdfColor.fromInt(0xFF059669);
     const grisFondo = PdfColor.fromInt(0xFFF8FAFC);
@@ -903,11 +955,17 @@ class PdfService {
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
-                    pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 24, color: verdePrimario)),
-                    pw.Text('Tecnología Aérea y Control de Cartera', style: pw.TextStyle(font: fontRegular, fontSize: 10, color: textoSecundario)),
+                    _buildLogoEmpresaWidget(logoEmpresa),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 22, color: verdePrimario)),
+                        pw.Text('Tecnología Aérea y Control de Cartera', style: pw.TextStyle(font: fontRegular, fontSize: 9.5, color: textoSecundario)),
+                      ],
+                    ),
                   ],
                 ),
                 pw.Container(
@@ -1047,6 +1105,7 @@ class PdfService {
 
     final fontBold = await PdfGoogleFonts.interBold();
     final fontRegular = await PdfGoogleFonts.interRegular();
+    final logoEmpresa = await _obtenerLogoEmpresa();
     final fontMedium = await PdfGoogleFonts.interMedium();
 
     const verdePrimario = PdfColor.fromInt(0xFF059669);
@@ -1071,12 +1130,18 @@ class PdfService {
               pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  pw.Row(
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
                     children: [
-                      pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 24, color: verdePrimario)),
-                      pw.Text('Tecnología Aérea y Fumigación con Drones', style: pw.TextStyle(font: fontRegular, fontSize: 10, color: textoSecundario)),
-                      pw.Text('Operaciones Agrícolas de Precisión', style: pw.TextStyle(font: fontRegular, fontSize: 8.5, color: textoSecundario)),
+                      _buildLogoEmpresaWidget(logoEmpresa, size: 42),
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 22, color: verdePrimario)),
+                          pw.Text('Tecnología Aérea y Fumigación con Drones', style: pw.TextStyle(font: fontRegular, fontSize: 9.5, color: textoSecundario)),
+                          pw.Text('Operaciones Agrícolas de Precisión', style: pw.TextStyle(font: fontRegular, fontSize: 8.5, color: textoSecundario)),
+                        ],
+                      ),
                     ],
                   ),
                   pw.Container(
@@ -1319,6 +1384,7 @@ class PdfService {
 
     final fontBold = await PdfGoogleFonts.interBold();
     final fontRegular = await PdfGoogleFonts.interRegular();
+    final logoEmpresa = await _obtenerLogoEmpresa();
     final fontMedium = await PdfGoogleFonts.interMedium();
 
     const verdePrimario = PdfColor.fromInt(0xFF059669);
@@ -1366,35 +1432,41 @@ class PdfService {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
+              pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
-                  pw.Text(
-                    'ICARO PROAGRO',
-                    style: pw.TextStyle(
-                      font: fontBold,
-                      fontSize: 22,
-                      color: verdeOscuro,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  pw.Text(
-                    'SERVICIOS AGRÍCOLAS CON DRONES DE ALTA PRECISIÓN',
-                    style: pw.TextStyle(
-                      font: fontMedium,
-                      fontSize: 8.5,
-                      color: verdePrimario,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  pw.SizedBox(height: 4),
-                  pw.Text(
-                    'Ficha Técnica Oficial de Daño e Inspección de Equipos',
-                    style: pw.TextStyle(
-                      fontSize: 9.5,
-                      color: textoSecundario,
-                      font: fontRegular,
-                    ),
+                  _buildLogoEmpresaWidget(logoEmpresa, size: 42),
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'ICARO PROAGRO',
+                        style: pw.TextStyle(
+                          font: fontBold,
+                          fontSize: 20,
+                          color: verdeOscuro,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      pw.Text(
+                        'SERVICIOS AGRÍCOLAS CON DRONES DE ALTA PRECISIÓN',
+                        style: pw.TextStyle(
+                          font: fontMedium,
+                          fontSize: 8,
+                          color: verdePrimario,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      pw.SizedBox(height: 3),
+                      pw.Text(
+                        'Ficha Técnica Oficial de Daño e Inspección de Equipos',
+                        style: pw.TextStyle(
+                          fontSize: 9,
+                          color: textoSecundario,
+                          font: fontRegular,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1716,6 +1788,7 @@ class PdfService {
 
     final fontBold = await PdfGoogleFonts.interBold();
     final fontRegular = await PdfGoogleFonts.interRegular();
+    final logoEmpresa = await _obtenerLogoEmpresa();
     final fontMedium = await PdfGoogleFonts.interMedium();
 
     const verdePrimario = PdfColor.fromInt(0xFF059669);
@@ -1738,11 +1811,17 @@ class PdfService {
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
                   children: [
-                    pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 22, color: verdePrimario)),
-                    pw.Text('Informe Agronómico y Progreso Fotográfico de Predios', style: pw.TextStyle(font: fontRegular, fontSize: 9.5, color: textoSecundario)),
+                    _buildLogoEmpresaWidget(logoEmpresa),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text('ICARO PROAGRO', style: pw.TextStyle(font: fontBold, fontSize: 20, color: verdePrimario)),
+                        pw.Text('Informe Agronómico y Progreso Fotográfico de Predios', style: pw.TextStyle(font: fontRegular, fontSize: 9, color: textoSecundario)),
+                      ],
+                    ),
                   ],
                 ),
                 pw.Container(
