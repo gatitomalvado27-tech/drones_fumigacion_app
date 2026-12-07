@@ -7,6 +7,8 @@ import '../models/bitacora_dano_equipo_model.dart';
 import '../theme/agro_theme.dart';
 import '../widgets/registro_dano_equipo_dialog.dart';
 import '../services/pdf_service.dart';
+import '../services/firestore_cache_service.dart';
+import '../utils/base64_image_cache.dart';
 
 class BitacoraDanosScreen extends StatefulWidget {
   final bool comoWidget;
@@ -21,6 +23,13 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
   String _busqueda = '';
   String _filtroCategoria = 'TODOS';
   String _filtroEstado = 'TODOS';
+  final TextEditingController _busquedaController = TextEditingController();
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
 
   final NumberFormat _currencyFormat = NumberFormat.currency(
     locale: 'es_CO',
@@ -104,7 +113,11 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
                 children: [
                   ClipRRect(
                     borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                    child: Image.memory(base64Decode(base64), fit: BoxFit.contain),
+                    child: Image.memory(
+                      Base64ImageCache.decode(base64) ?? base64Decode(base64),
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -164,16 +177,17 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
     final cardBg = AgroTheme.getCard(context);
     final border = AgroTheme.getBorder(context);
 
-    Widget contenido = StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('bitacoras_danos').snapshots(),
+    Widget contenido = StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirestoreCacheService.instance.collectionStream('bitacoras_danos'),
+      initialData: FirestoreCacheService.instance.lastSnapshot('bitacoras_danos'),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (!snapshot.hasData) {
           return Center(child: CircularProgressIndicator(color: primary));
         }
 
         final docs = snapshot.data?.docs ?? [];
         final todosDanos = docs.map((d) {
-          return BitacoraDanoEquipoModel.fromMap(d.id, d.data() as Map<String, dynamic>);
+          return BitacoraDanoEquipoModel.fromMap(d.id, d.data());
         }).toList();
 
         // Ordenar por fecha descendente
@@ -192,11 +206,11 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
           if (_filtroEstado != 'TODOS' && d.estado != _filtroEstado) return false;
 
           if (_busqueda.isNotEmpty) {
-            final q = _busqueda.toLowerCase();
-            final matchEquipo = d.nombreEquipo.toLowerCase().contains(q);
-            final matchTipo = d.tipoDano.toLowerCase().contains(q);
-            final matchDesc = d.descripcion.toLowerCase().contains(q);
-            final matchPiloto = d.pilotoReporta.toLowerCase().contains(q);
+            final q = FirestoreCacheService.normalizarBusqueda(_busqueda);
+            final matchEquipo = FirestoreCacheService.normalizarBusqueda(d.nombreEquipo).contains(q);
+            final matchTipo = FirestoreCacheService.normalizarBusqueda(d.tipoDano).contains(q);
+            final matchDesc = FirestoreCacheService.normalizarBusqueda(d.descripcion).contains(q);
+            final matchPiloto = FirestoreCacheService.normalizarBusqueda(d.pilotoReporta).contains(q);
             return matchEquipo || matchTipo || matchDesc || matchPiloto;
           }
           return true;
@@ -262,6 +276,7 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
 
                     // BUSCADOR
                     TextField(
+                      controller: _busquedaController,
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: 'Buscar por equipo, daño, piloto o pieza...',
@@ -270,7 +285,10 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
                         suffixIcon: _busqueda.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear, size: 16),
-                                onPressed: () => setState(() => _busqueda = ''),
+                                onPressed: () {
+                                  _busquedaController.clear();
+                                  setState(() => _busqueda = '');
+                                },
                               )
                             : null,
                         filled: true,
@@ -602,15 +620,19 @@ class _BitacoraDanosScreenState extends State<BitacoraDanosScreen> {
                       itemCount: d.fotosBase64.length,
                       separatorBuilder: (context, index) => const SizedBox(width: 6),
                       itemBuilder: (ctx, i) {
+                        final bytes = Base64ImageCache.decode(d.fotosBase64[i]);
+                        if (bytes == null) return const SizedBox.shrink();
                         return GestureDetector(
                           onTap: () => _mostrarFotoAmpliada(d.fotosBase64[i]),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: Image.memory(
-                              base64Decode(d.fotosBase64[i]),
+                              bytes,
                               width: 65,
                               height: 65,
                               fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              cacheWidth: 200,
                             ),
                           ),
                         );

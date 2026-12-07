@@ -16,6 +16,7 @@ import '../widgets/registro_bitacora_dialog.dart';
 import '../widgets/registro_cobro_servicio_dialog.dart';
 import '../widgets/progreso_predio_dialog.dart';
 import '../services/contabilidad_auto_service.dart';
+import '../services/firestore_cache_service.dart';
 import 'bitacoras_historial_screen.dart';
 import '../models/dia_no_laborable_model.dart';
 import '../models/mantenimiento_equipo_model.dart';
@@ -50,12 +51,13 @@ class _CronogramaScreenState extends State<CronogramaScreen> {
     return Scaffold(
       backgroundColor: AgroTheme.getBg(context),
       body: SafeArea(
-        child: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirestoreCacheService.instance.collectionStream('servicios'),
+          initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
           builder: (context, snapshotServicios) {
             final docsServicios = snapshotServicios.data?.docs ?? [];
             final todosServicios = docsServicios.map((doc) {
-              return ServicioModel.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+              return ServicioModel.fromMap(doc.id, doc.data());
             }).toList();
 
             final Map<DateTime, List<ServicioModel>> serviciosPorDia = {};
@@ -64,20 +66,22 @@ class _CronogramaScreenState extends State<CronogramaScreen> {
               serviciosPorDia.putIfAbsent(fechaSinHora, () => []).add(s);
             }
 
-            return StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('dias_no_laborables').snapshots(),
+            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirestoreCacheService.instance.collectionStream('dias_no_laborables'),
+              initialData: FirestoreCacheService.instance.lastSnapshot('dias_no_laborables'),
               builder: (context, snapshotNoLab) {
                 final Map<DateTime, DiaNoLaborableModel> noLaborablesPorDia = {};
                 for (var doc in snapshotNoLab.data?.docs ?? []) {
-                  final d = DiaNoLaborableModel.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+                  final d = DiaNoLaborableModel.fromMap(doc.id, doc.data());
                   noLaborablesPorDia[DateTime(d.fecha.year, d.fecha.month, d.fecha.day)] = d;
                 }
 
-                return StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance.collection('mantenimientos_equipos').snapshots(),
+                return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirestoreCacheService.instance.collectionStream('mantenimientos_equipos'),
+                  initialData: FirestoreCacheService.instance.lastSnapshot('mantenimientos_equipos'),
                   builder: (context, snapshotMant) {
                     final todosMantenimientos = (snapshotMant.data?.docs ?? [])
-                        .map((doc) => MantenimientoEquipoModel.fromMap(doc.id, doc.data() as Map<String, dynamic>))
+                        .map((doc) => MantenimientoEquipoModel.fromMap(doc.id, doc.data()))
                         .toList();
 
                     final fechaSeleccionadaSinHora = DateTime(

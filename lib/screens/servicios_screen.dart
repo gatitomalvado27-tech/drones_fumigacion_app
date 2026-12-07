@@ -15,6 +15,7 @@ import '../widgets/registro_cobro_servicio_dialog.dart';
 import '../widgets/progreso_predio_dialog.dart';
 import '../services/contabilidad_auto_service.dart';
 import '../services/agenda_validacion_service.dart';
+import '../services/firestore_cache_service.dart';
 import '../widgets/reprogramar_vuelo_dialog.dart';
 import '../widgets/reprogramacion_automatica_dialog.dart';
 import '../widgets/registro_parametros_vuelo_dialog.dart';
@@ -155,16 +156,17 @@ class _ServiciosScreenState extends State<ServiciosScreen> {
 
           const Divider(height: 12),
 
-          // Lista de servicios desde Firestore
+          // Lista de servicios desde Firestore (caché compartido sin parpadeos)
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirestoreCacheService.instance.collectionStream('servicios'),
+              initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
+                if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                if (snapshot.data!.docs.isEmpty) {
                   return Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -187,7 +189,7 @@ class _ServiciosScreenState extends State<ServiciosScreen> {
 
                 // Filtrar según el día seleccionado y el estado
                 final todosServicios = snapshot.data!.docs.map((doc) {
-                  return ServicioModel.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+                  return ServicioModel.fromMap(doc.id, doc.data());
                 }).toList();
 
                 // Ordenar por fecha

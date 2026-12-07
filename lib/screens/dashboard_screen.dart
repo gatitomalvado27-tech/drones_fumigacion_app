@@ -9,6 +9,7 @@ import 'servicios_screen.dart';
 import 'herramientas_screen.dart';
 import '../utils/operaciones_helper.dart';
 import '../services/update_service.dart';
+import '../services/firestore_cache_service.dart';
 import '../widgets/update_dialog.dart';
 import 'bitacoras_historial_screen.dart';
 import 'bitacora_danos_screen.dart';
@@ -134,8 +135,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StreamBuilder<QuerySnapshot>(
-                        stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: FirestoreCacheService.instance.collectionStream('servicios'),
+                        initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
                         builder: (context, snapshot) {
                           int countNotif = 0;
                           final list = <ServicioModel>[];
@@ -143,7 +145,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             final now = DateTime.now();
                             final limit = now.add(const Duration(days: 2));
                             for (var doc in snapshot.data!.docs) {
-                              final s = ServicioModel.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+                              final s = ServicioModel.fromMap(doc.id, doc.data());
                               if (s.estado != 'CANCELADO' &&
                                   s.fecha.isAfter(now.subtract(const Duration(hours: 12))) &&
                                   s.fecha.isBefore(limit)) {
@@ -242,8 +244,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 18),
 
               // HERO CARD: HECTÁREAS HOY (Aplicadas vs Programadas en tiempo real)
-              StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirestoreCacheService.instance.collectionStream('servicios'),
+                initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
                 builder: (context, snapshot) {
                   double haCompletadas = 0.0;
                   double haProgramadas = 0.0;
@@ -253,7 +256,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                   if (snapshot.hasData) {
                     for (var doc in snapshot.data!.docs) {
-                      final s = ServicioModel.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+                      final s = ServicioModel.fromMap(doc.id, doc.data());
                       if (s.fecha.year == hoy.year && s.fecha.month == hoy.month && s.fecha.day == hoy.day) {
                         haProgramadas += s.hectareas;
                         tareasHoy++;
@@ -382,8 +385,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 children: [
                   // Tarjeta Baterías
                   Expanded(
-                    child: StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance.collection('baterias').snapshots(),
+                    child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                      stream: FirestoreCacheService.instance.collectionStream('baterias'),
+                      initialData: FirestoreCacheService.instance.lastSnapshot('baterias'),
                       builder: (context, snapBat) {
                         int listas = snapBat.hasData ? snapBat.data!.docs.length : 0;
 
@@ -660,16 +664,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 10),
 
               // LISTA DE TAREAS EN TIEMPO REAL (Filtrada inteligentemente para días venideros)
-              StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirestoreCacheService.instance.collectionStream('servicios'),
+                initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
+                  if (!snapshot.hasData) {
                     return Center(child: CircularProgressIndicator(color: primary));
                   }
 
                   final isDark = AgroTheme.isDark(context);
                   final docs = snapshot.data?.docs ?? [];
-                  final todosServicios = docs.map((d) => ServicioModel.fromMap(d.id, d.data() as Map<String, dynamic>)).toList();
+                  final todosServicios = docs.map((d) => ServicioModel.fromMap(d.id, d.data())).toList();
 
                   final ahora = DateTime.now();
                   final inicioHoy = DateTime(ahora.year, ahora.month, ahora.day);

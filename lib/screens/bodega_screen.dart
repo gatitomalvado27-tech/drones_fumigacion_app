@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../theme/agro_theme.dart';
 import '../models/bodega_item_model.dart';
+import '../services/firestore_cache_service.dart';
+import '../utils/base64_image_cache.dart';
 
 class BodegaScreen extends StatefulWidget {
   const BodegaScreen({super.key});
@@ -16,6 +18,13 @@ class BodegaScreen extends StatefulWidget {
 class _BodegaScreenState extends State<BodegaScreen> {
   String _busqueda = '';
   String _filtroCategoria = 'TODOS';
+  final TextEditingController _busquedaController = TextEditingController();
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
 
   final NumberFormat _currencyFormat = NumberFormat.currency(
     locale: 'es_CO',
@@ -35,236 +44,253 @@ class _BodegaScreenState extends State<BodegaScreen> {
     return Scaffold(
       backgroundColor: AgroTheme.getBg(context),
       body: SafeArea(
-        child: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection('bodega').snapshots(),
-          builder: (context, snapshot) {
-            final docs = snapshot.data?.docs ?? [];
-            final todosItems = docs.map((d) {
-              return BodegaItemModel.fromMap(d.id, d.data() as Map<String, dynamic>);
-            }).toList();
-
-            // Calcular totales de métricas
-            double valorTotalInventario = 0;
-            int totalBajoStock = 0;
-            for (var item in todosItems) {
-              valorTotalInventario += item.valorTotal;
-              if (item.estaBajoStock) totalBajoStock++;
-            }
-
-            // Filtrar
-            final itemsFiltrados = todosItems.where((item) {
-              if (_filtroCategoria == 'EN_ALERTA' && !item.estaBajoStock) {
-                return false;
-              } else if (_filtroCategoria != 'TODOS' &&
-                  _filtroCategoria != 'EN_ALERTA' &&
-                  item.categoria != _filtroCategoria) {
-                return false;
-              }
-
-              if (_busqueda.isNotEmpty) {
-                final q = _busqueda.toLowerCase();
-                final matchNombre = item.nombre.toLowerCase().contains(q);
-                final matchUbicacion = item.ubicacionBodega.toLowerCase().contains(q);
-                final matchDesc = item.descripcion.toLowerCase().contains(q);
-                return matchNombre || matchUbicacion || matchDesc;
-              }
-              return true;
-            }).toList();
-
-            return Column(
-              children: [
-                // HEADER DE BODEGA
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-                  child: Row(
-                    children: [
-                      ClipRRect(
+        child: Column(
+          children: [
+            // HEADER DE BODEGA (FUERA DEL STREAMBUILDER)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: cardBg,
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: primary.withValues(alpha: 0.5)),
+                      ),
+                      child: const Icon(Icons.inventory_2, color: Color(0xFF2E7D32), size: 22),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Bodega & Almacén',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold,
+                            color: text,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          'Insumos, Repuestos y Equipos Propios',
+                          style: TextStyle(fontSize: 11, color: subtext),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primary,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text(
+                      'Nuevo Ítem',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: () => _mostrarDialogoItem(context, null),
+                  ),
+                ],
+              ),
+            ),
+
+            // BARRA DE BÚSQUEDA FIJA (FOCO 100% ESTABLE)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: TextField(
+                controller: _busquedaController,
+                decoration: InputDecoration(
+                  hintText: 'Buscar repuesto, insumo, ubicación...',
+                  hintStyle: TextStyle(color: subtext, fontSize: 13),
+                  prefixIcon: Icon(Icons.search, color: subtext, size: 20),
+                  suffixIcon: _busqueda.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () {
+                            _busquedaController.clear();
+                            setState(() => _busqueda = '');
+                          },
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: cardBg,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: primary, width: 1.5),
+                  ),
+                ),
+                style: TextStyle(color: text, fontSize: 13),
+                onChanged: (val) => setState(() => _busqueda = val),
+              ),
+            ),
+
+            Expanded(
+              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirestoreCacheService.instance.collectionStream('bodega'),
+                initialData: FirestoreCacheService.instance.lastSnapshot('bodega'),
+                builder: (context, snapshot) {
+                  if (!snapshot.hasData) {
+                    return Center(child: CircularProgressIndicator(color: primary));
+                  }
+
+                  final docs = snapshot.data?.docs ?? [];
+                  final todosItems = docs.map((d) => BodegaItemModel.fromMap(d.id, d.data())).toList();
+
+                  double valorTotalInventario = 0;
+                  int totalBajoStock = 0;
+                  for (var item in todosItems) {
+                    valorTotalInventario += item.valorTotal;
+                    if (item.estaBajoStock) totalBajoStock++;
+                  }
+
+                  final q = FirestoreCacheService.normalizarBusqueda(_busqueda);
+                  final itemsFiltrados = todosItems.where((item) {
+                    if (_filtroCategoria == 'EN_ALERTA' && !item.estaBajoStock) {
+                      return false;
+                    } else if (_filtroCategoria != 'TODOS' &&
+                        _filtroCategoria != 'EN_ALERTA' &&
+                        item.categoria != _filtroCategoria) {
+                      return false;
+                    }
+
+                    if (q.isNotEmpty) {
+                      final matchNombre = FirestoreCacheService.normalizarBusqueda(item.nombre).contains(q);
+                      final matchUbicacion = FirestoreCacheService.normalizarBusqueda(item.ubicacionBodega).contains(q);
+                      final matchDesc = FirestoreCacheService.normalizarBusqueda(item.descripcion).contains(q);
+                      return matchNombre || matchUbicacion || matchDesc;
+                    }
+                    return true;
+                  }).toList();
+
+                  return Column(
+                    children: [
+                      // TARJETA DE ESTADÍSTICAS DEL INVENTARIO
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 2.0),
                         child: Container(
-                          width: 36,
-                          height: 36,
+                          padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: cardBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: primary.withValues(alpha: 0.5)),
-                          ),
-                          child: const Icon(Icons.inventory_2, color: Color(0xFF2E7D32), size: 22),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Bodega & Almacén',
-                              style: TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                color: text,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              'Insumos, Repuestos y Equipos Propios',
-                              style: TextStyle(fontSize: 11, color: subtext),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primary,
-                          foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text(
-                          'Nuevo Ítem',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: () => _mostrarDialogoItem(context, null),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // TARJETA DE ESTADÍSTICAS DEL INVENTARIO
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 4.0),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: cardBg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: border),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _buildStatColumn(
-                          'Valorización Total',
-                          _currencyFormat.format(valorTotalInventario),
-                          primary,
-                          Icons.monetization_on_outlined,
-                        ),
-                        Container(height: 35, width: 1, color: border),
-                        _buildStatColumn(
-                          'Referencias',
-                          '${todosItems.length} ítems',
-                          text,
-                          Icons.category_outlined,
-                        ),
-                        Container(height: 35, width: 1, color: border),
-                        _buildStatColumn(
-                          'Stock Crítico',
-                          '$totalBajoStock alertas',
-                          totalBajoStock > 0 ? Colors.redAccent : Colors.green,
-                          Icons.warning_amber_rounded,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // BARRA DE BÚSQUEDA
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
-                  child: TextField(
-                    decoration: InputDecoration(
-                      hintText: 'Buscar repuesto, insumo, ubicación...',
-                      hintStyle: TextStyle(color: subtext, fontSize: 13),
-                      prefixIcon: Icon(Icons.search, color: subtext, size: 20),
-                      filled: true,
-                      fillColor: cardBg,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: primary, width: 1.5),
-                      ),
-                    ),
-                    style: TextStyle(color: text, fontSize: 13),
-                    onChanged: (val) => setState(() => _busqueda = val),
-                  ),
-                ),
-
-                // FILTROS POR CATEGORÍA
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 4.0),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _buildFilterChip('TODOS', 'Todos', Icons.all_inbox),
-                        const SizedBox(width: 8),
-                        _buildFilterChip('REPUESTO', 'Repuestos', Icons.build_circle_outlined),
-                        const SizedBox(width: 8),
-                        _buildFilterChip('INSUMO_QUIMICO', 'Insumos / Químicos', Icons.science_outlined),
-                        const SizedBox(width: 8),
-                        _buildFilterChip('EQUIPO', 'Equipos & Drones', Icons.flight_takeoff),
-                        const SizedBox(width: 8),
-                        _buildFilterChip('HERRAMIENTA', 'Herramientas', Icons.handyman_outlined),
-                        const SizedBox(width: 8),
-                        _buildFilterChip('EN_ALERTA', '⚠️ Stock Bajo', Icons.error_outline,
-                            isAlert: true, alertCount: totalBajoStock),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // LISTA DE ÍTEMS EN BODEGA
-                Expanded(
-                  child: itemsFiltrados.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.inventory_2_outlined, size: 48, color: subtext.withValues(alpha: 0.5)),
-                              const SizedBox(height: 10),
-                              Text(
-                                todosItems.isEmpty
-                                    ? 'La bodega está vacía.\nRegistra tu primer insumo o repuesto.'
-                                    : 'No hay elementos con el filtro actual.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: subtext, fontSize: 13),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: border),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
                               ),
                             ],
                           ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 90),
-                          itemCount: itemsFiltrados.length,
-                          itemBuilder: (context, index) {
-                            final item = itemsFiltrados[index];
-                            return _buildItemCard(context, item, cardBg, border, text, subtext, primary);
-                          },
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              _buildStatColumn(
+                                'Valorización Total',
+                                _currencyFormat.format(valorTotalInventario),
+                                primary,
+                                Icons.monetization_on_outlined,
+                              ),
+                              Container(height: 35, width: 1, color: border),
+                              _buildStatColumn(
+                                'Referencias',
+                                '${todosItems.length} ítems',
+                                text,
+                                Icons.category_outlined,
+                              ),
+                              Container(height: 35, width: 1, color: border),
+                              _buildStatColumn(
+                                'Stock Crítico',
+                                '$totalBajoStock alertas',
+                                totalBajoStock > 0 ? Colors.redAccent : Colors.green,
+                                Icons.warning_amber_rounded,
+                              ),
+                            ],
+                          ),
                         ),
-                ),
-              ],
-            );
-          },
+                      ),
+
+                      // FILTROS POR CATEGORÍA
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 6.0),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              _buildFilterChip('TODOS', 'Todos', Icons.all_inbox),
+                              const SizedBox(width: 8),
+                              _buildFilterChip('REPUESTO', 'Repuestos', Icons.build_circle_outlined),
+                              const SizedBox(width: 8),
+                              _buildFilterChip('INSUMO_QUIMICO', 'Insumos / Químicos', Icons.science_outlined),
+                              const SizedBox(width: 8),
+                              _buildFilterChip('EQUIPO', 'Equipos & Drones', Icons.flight_takeoff),
+                              const SizedBox(width: 8),
+                              _buildFilterChip('HERRAMIENTA', 'Herramientas', Icons.handyman_outlined),
+                              const SizedBox(width: 8),
+                              _buildFilterChip('EN_ALERTA', '⚠️ Stock Bajo', Icons.error_outline,
+                                  isAlert: true, alertCount: totalBajoStock),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // LISTA DE ÍTEMS EN BODEGA
+                      Expanded(
+                        child: itemsFiltrados.isEmpty
+                            ? Center(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.inventory_2_outlined, size: 48, color: subtext.withValues(alpha: 0.5)),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      todosItems.isEmpty
+                                          ? 'La bodega está vacía.\nRegistra tu primer insumo o repuesto.'
+                                          : 'No hay elementos con el filtro actual.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: subtext, fontSize: 13),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : ListView.builder(
+                                padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 90),
+                                itemCount: itemsFiltrados.length,
+                                itemBuilder: (context, index) {
+                                  final item = itemsFiltrados[index];
+                                  return _buildItemCard(context, item, cardBg, border, text, subtext, primary);
+                                },
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -375,33 +401,39 @@ class _BodegaScreenState extends State<BodegaScreen> {
                       width: 58,
                       height: 58,
                       color: primary.withValues(alpha: 0.1),
-                      child: item.imagenBase64 != null
-                          ? Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.memory(
-                                  base64Decode(item.imagenBase64!),
-                                  fit: BoxFit.cover,
-                                ),
-                                Positioned(
-                                  bottom: 2,
-                                  right: 2,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black54,
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: const Icon(Icons.fullscreen, size: 10, color: Colors.white),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Icon(
-                              _getIconoCategoria(item.categoria),
-                              color: primary,
-                              size: 28,
+                      child: () {
+                        final bytes = Base64ImageCache.decode(item.imagenBase64);
+                        if (bytes == null) {
+                          return Icon(
+                            _getIconoCategoria(item.categoria),
+                            color: primary,
+                            size: 28,
+                          );
+                        }
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.memory(
+                              bytes,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              cacheWidth: 180,
                             ),
+                            Positioned(
+                              bottom: 2,
+                              right: 2,
+                              child: Container(
+                                padding: const EdgeInsets.all(2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black54,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Icon(Icons.fullscreen, size: 10, color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        );
+                      }(),
                     ),
                   ),
                 ),
@@ -614,8 +646,9 @@ class _BodegaScreenState extends State<BodegaScreen> {
                   ClipRRect(
                     borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
                     child: Image.memory(
-                      base64Decode(base64),
+                      Base64ImageCache.decode(base64) ?? base64Decode(base64),
                       fit: BoxFit.contain,
+                      gaplessPlayback: true,
                     ),
                   ),
                   Padding(

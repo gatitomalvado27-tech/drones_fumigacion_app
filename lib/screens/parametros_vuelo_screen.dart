@@ -5,6 +5,7 @@ import '../models/parametro_vuelo_model.dart';
 import '../theme/agro_theme.dart';
 import '../utils/crop_helper.dart';
 import '../widgets/registro_parametros_vuelo_dialog.dart';
+import '../services/firestore_cache_service.dart';
 
 class ParametrosVueloScreen extends StatefulWidget {
   final bool comoWidget;
@@ -19,6 +20,13 @@ class _ParametrosVueloScreenState extends State<ParametrosVueloScreen> {
   String _busqueda = '';
   String _filtroCultivo = 'TODOS';
   DateTimeRange? _rangoFechas;
+  final TextEditingController _busquedaController = TextEditingController();
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
 
   Future<void> _seleccionarRangoFechas() async {
     final ahora = DateTime.now();
@@ -72,19 +80,18 @@ class _ParametrosVueloScreenState extends State<ParametrosVueloScreen> {
     final cardBg = AgroTheme.getCard(context);
     final border = AgroTheme.getBorder(context);
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('parametros_vuelo')
-          .orderBy('fechaAplicacion', descending: true)
-          .snapshots(),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirestoreCacheService.instance.collectionStream('parametros_vuelo'),
+      initialData: FirestoreCacheService.instance.lastSnapshot('parametros_vuelo'),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (!snapshot.hasData) {
           return Center(child: CircularProgressIndicator(color: primary));
         }
 
         final todos = (snapshot.data?.docs ?? [])
-            .map((d) => ParametroVueloModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-            .toList();
+            .map((d) => ParametroVueloModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) => b.fechaAplicacion.compareTo(a.fechaAplicacion));
 
         // Lista dinámica de cultivos disponibles
         final cultivosSet = <String>{};
@@ -103,12 +110,12 @@ class _ParametrosVueloScreenState extends State<ParametrosVueloScreen> {
             if (f.isBefore(ini) || f.isAfter(fin)) return false;
           }
           if (_busqueda.isNotEmpty) {
-            final q = _busqueda.toLowerCase();
-            return p.clienteNombre.toLowerCase().contains(q) ||
-                p.cultivo.toLowerCase().contains(q) ||
-                p.loteUbicacion.toLowerCase().contains(q) ||
-                p.tipoProducto.toLowerCase().contains(q) ||
-                p.dron.toLowerCase().contains(q);
+            final q = FirestoreCacheService.normalizarBusqueda(_busqueda);
+            return FirestoreCacheService.normalizarBusqueda(p.clienteNombre).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(p.cultivo).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(p.loteUbicacion).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(p.tipoProducto).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(p.dron).contains(q);
           }
           return true;
         }).toList();
@@ -122,9 +129,19 @@ class _ParametrosVueloScreenState extends State<ParametrosVueloScreen> {
                 children: [
                   Expanded(
                     child: TextField(
+                      controller: _busquedaController,
                       decoration: InputDecoration(
                         hintText: 'Buscar por cliente, cultivo, lote o producto...',
                         prefixIcon: Icon(Icons.search, size: 19, color: subtext),
+                        suffixIcon: _busqueda.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 17),
+                                onPressed: () {
+                                  _busquedaController.clear();
+                                  setState(() => _busqueda = '');
+                                },
+                              )
+                            : null,
                         isDense: true,
                       ),
                       onChanged: (v) => setState(() => _busqueda = v.trim()),

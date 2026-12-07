@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/repuesto_vida_util_model.dart';
 import '../theme/agro_theme.dart';
 import '../widgets/registro_repuesto_dialog.dart';
+import '../services/firestore_cache_service.dart';
 
 class RepuestosVidaUtilScreen extends StatefulWidget {
   final bool comoWidget;
@@ -19,6 +20,13 @@ class _RepuestosVidaUtilScreenState extends State<RepuestosVidaUtilScreen> {
   String _busqueda = '';
   String _filtroCategoria = 'TODOS';
   String _filtroEstado = 'TODOS';
+  final TextEditingController _busquedaController = TextEditingController();
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
 
   final NumberFormat _currencyFormat = NumberFormat.currency(
     locale: 'es_CO',
@@ -243,15 +251,16 @@ class _RepuestosVidaUtilScreenState extends State<RepuestosVidaUtilScreen> {
     final cardBg = AgroTheme.getCard(context);
     final border = AgroTheme.getBorder(context);
 
-    final content = StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('repuestos_vida_util').snapshots(),
+    final content = StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirestoreCacheService.instance.collectionStream('repuestos_vida_util'),
+      initialData: FirestoreCacheService.instance.lastSnapshot('repuestos_vida_util'),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (!snapshot.hasData) {
           return Center(child: CircularProgressIndicator(color: primary));
         }
 
         final docs = snapshot.data?.docs ?? [];
-        final todos = docs.map((d) => RepuestoVidaUtilModel.fromMap(d.id, d.data() as Map<String, dynamic>)).toList();
+        final todos = docs.map((d) => RepuestoVidaUtilModel.fromMap(d.id, d.data())).toList();
 
         // Métricas
         int totalRepuestos = todos.length;
@@ -283,11 +292,11 @@ class _RepuestosVidaUtilScreenState extends State<RepuestosVidaUtilScreen> {
             return false;
           }
           if (_busqueda.isNotEmpty) {
-            final q = _busqueda.toLowerCase();
-            final matchNombre = r.nombre.toLowerCase().contains(q);
-            final matchEquipo = r.nombreEquipo.toLowerCase().contains(q);
-            final matchProv = r.proveedor.toLowerCase().contains(q);
-            final matchSerial = r.numeroSerie.toLowerCase().contains(q);
+            final q = FirestoreCacheService.normalizarBusqueda(_busqueda);
+            final matchNombre = FirestoreCacheService.normalizarBusqueda(r.nombre).contains(q);
+            final matchEquipo = FirestoreCacheService.normalizarBusqueda(r.nombreEquipo).contains(q);
+            final matchProv = FirestoreCacheService.normalizarBusqueda(r.proveedor).contains(q);
+            final matchSerial = FirestoreCacheService.normalizarBusqueda(r.numeroSerie).contains(q);
             return matchNombre || matchEquipo || matchProv || matchSerial;
           }
           return true;
@@ -324,9 +333,19 @@ class _RepuestosVidaUtilScreenState extends State<RepuestosVidaUtilScreen> {
                     children: [
                       Expanded(
                         child: TextField(
+                          controller: _busquedaController,
                           decoration: InputDecoration(
                             hintText: 'Buscar repuesto, equipo o serial...',
                             prefixIcon: const Icon(Icons.search, size: 20),
+                            suffixIcon: _busqueda.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear, size: 17),
+                                    onPressed: () {
+                                      _busquedaController.clear();
+                                      setState(() => _busqueda = '');
+                                    },
+                                  )
+                                : null,
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),

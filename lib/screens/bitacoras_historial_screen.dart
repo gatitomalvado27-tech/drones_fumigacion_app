@@ -7,6 +7,7 @@ import '../models/servicio_model.dart';
 import '../theme/agro_theme.dart';
 import '../utils/crop_helper.dart';
 import '../widgets/registro_bitacora_dialog.dart';
+import '../services/firestore_cache_service.dart';
 import 'bitacora_danos_screen.dart';
 import 'repuestos_vida_util_screen.dart';
 import 'parametros_vuelo_screen.dart';
@@ -22,6 +23,7 @@ class _BitacorasHistorialScreenState extends State<BitacorasHistorialScreen> wit
   late TabController _tabController;
   String _busqueda = '';
   String _filtroEstado = 'TODOS'; // 'TODOS', 'EXITOSOS', 'NOVEDADES'
+  final TextEditingController _busquedaController = TextEditingController();
 
   @override
   void initState() {
@@ -31,6 +33,7 @@ class _BitacorasHistorialScreenState extends State<BitacorasHistorialScreen> wit
 
   @override
   void dispose() {
+    _busquedaController.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -136,10 +139,11 @@ class _BitacorasHistorialScreenState extends State<BitacorasHistorialScreen> wit
     bool isDark,
   ) {
     return SafeArea(
-      child: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+      child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: FirestoreCacheService.instance.collectionStream('servicios'),
+          initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
+            if (!snapshot.hasData) {
               return Center(child: CircularProgressIndicator(color: primary));
             }
 
@@ -148,7 +152,7 @@ class _BitacorasHistorialScreenState extends State<BitacorasHistorialScreen> wit
             final Map<String, ServicioModel> mapaServicios = {};
 
             for (var d in docs) {
-              final data = d.data() as Map<String, dynamic>;
+              final data = d.data();
               final s = ServicioModel.fromMap(d.id, data);
               mapaServicios[s.id ?? ''] = s;
 
@@ -178,12 +182,12 @@ class _BitacorasHistorialScreenState extends State<BitacorasHistorialScreen> wit
               if (_filtroEstado == 'NOVEDADES' && (b.estadoResultado == 'VUELO_EXITOSO' && !b.tieneNovedades)) return false;
 
               if (_busqueda.isNotEmpty) {
-                final q = _busqueda.toLowerCase();
-                final coincideCliente = b.clienteNombre.toLowerCase().contains(q);
-                final coincideCultivo = b.cultivo.toLowerCase().contains(q);
-                final coincideFinca = b.fincaUbicacion.toLowerCase().contains(q);
-                final coincidePiloto = b.piloto.toLowerCase().contains(q);
-                final coincideNovedades = b.novedades.toLowerCase().contains(q);
+                final q = FirestoreCacheService.normalizarBusqueda(_busqueda);
+                final coincideCliente = FirestoreCacheService.normalizarBusqueda(b.clienteNombre).contains(q);
+                final coincideCultivo = FirestoreCacheService.normalizarBusqueda(b.cultivo).contains(q);
+                final coincideFinca = FirestoreCacheService.normalizarBusqueda(b.fincaUbicacion).contains(q);
+                final coincidePiloto = FirestoreCacheService.normalizarBusqueda(b.piloto).contains(q);
+                final coincideNovedades = FirestoreCacheService.normalizarBusqueda(b.novedades).contains(q);
                 return coincideCliente || coincideCultivo || coincideFinca || coincidePiloto || coincideNovedades;
               }
               return true;
@@ -250,10 +254,20 @@ class _BitacorasHistorialScreenState extends State<BitacorasHistorialScreen> wit
                     children: [
                       Expanded(
                         child: TextField(
+                          controller: _busquedaController,
                           decoration: InputDecoration(
                             hintText: 'Buscar por cliente, cultivo, piloto o novedad...',
                             hintStyle: TextStyle(fontSize: 12, color: subtext),
                             prefixIcon: Icon(Icons.search, size: 18, color: subtext),
+                            suffixIcon: _busqueda.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear, size: 16),
+                                    onPressed: () {
+                                      _busquedaController.clear();
+                                      setState(() => _busqueda = '');
+                                    },
+                                  )
+                                : null,
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(vertical: 10),
                             fillColor: cardBg,

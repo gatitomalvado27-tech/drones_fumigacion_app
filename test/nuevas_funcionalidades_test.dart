@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,8 @@ import 'package:drones_fumigacion_app/models/transaccion_model.dart';
 import 'package:drones_fumigacion_app/services/agenda_validacion_service.dart';
 import 'package:drones_fumigacion_app/services/balance_mensual_auto_service.dart';
 import 'package:drones_fumigacion_app/services/contabilidad_auto_service.dart';
+import 'package:drones_fumigacion_app/services/firestore_cache_service.dart';
+import 'package:drones_fumigacion_app/utils/base64_image_cache.dart';
 import 'package:drones_fumigacion_app/theme/theme_controller.dart';
 import 'package:drones_fumigacion_app/widgets/estado_cuenta_cliente_sheet.dart';
 import 'package:drones_fumigacion_app/widgets/reprogramacion_automatica_dialog.dart';
@@ -403,6 +406,35 @@ void main() {
       );
       final restaurado = TransaccionModel.fromMap('tx_1', t.toMap());
       expect(restaurado.deudaId, 'deuda_123');
+    });
+  });
+
+  group('Optimización de búsquedas sin tildes y caché de imágenes Base64', () {
+    test('FirestoreCacheService.normalizarBusqueda ignora mayúsculas y tildes', () {
+      expect(
+        FirestoreCacheService.normalizarBusqueda('  Julián Andrés Pérez  '),
+        'julian andres perez',
+      );
+      expect(
+        FirestoreCacheService.normalizarBusqueda('Maíz Tecnificado'),
+        'maiz tecnificado',
+      );
+      expect(
+        FirestoreCacheService.normalizarBusqueda('Julián')
+            .contains(FirestoreCacheService.normalizarBusqueda('julian')),
+        isTrue,
+      );
+    });
+
+    test('Base64ImageCache decodifica y reutiliza la misma instancia en memoria', () {
+      final raw = [137, 80, 78, 71, 13, 10, 26, 10];
+      final b64 = base64Encode(raw);
+      final first = Base64ImageCache.decode(b64);
+      final second = Base64ImageCache.decode(b64);
+      expect(first, isNotNull);
+      expect(identical(first, second), isTrue);
+      expect(Base64ImageCache.decode('data:image/png;base64,$b64'), equals(raw));
+      expect(Base64ImageCache.decode(''), isNull);
     });
   });
 }

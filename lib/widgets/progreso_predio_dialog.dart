@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../models/progreso_predio_model.dart';
 import '../services/pdf_service.dart';
+import '../services/firestore_cache_service.dart';
+import '../utils/base64_image_cache.dart';
 import '../theme/agro_theme.dart';
 
 class ProgresoPredioDialog extends StatefulWidget {
@@ -105,8 +107,9 @@ class _ProgresoPredioDialogState extends State<ProgresoPredioDialog> {
           children: [
             InteractiveViewer(
               child: Image.memory(
-                base64Decode(base64Str),
+                Base64ImageCache.decode(base64Str) ?? base64Decode(base64Str),
                 fit: BoxFit.contain,
+                gaplessPlayback: true,
               ),
             ),
             Padding(
@@ -381,19 +384,18 @@ class _ProgresoPredioDialogState extends State<ProgresoPredioDialog> {
             ),
           ),
           const SizedBox(height: 14),
-          StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('progreso_predios')
-                .orderBy('fecha', descending: true)
-                .snapshots(),
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: FirestoreCacheService.instance.collectionStream('progreso_predios'),
+            initialData: FirestoreCacheService.instance.lastSnapshot('progreso_predios'),
             builder: (context, snapshot) {
               final allDocs = snapshot.data?.docs ?? [];
               final registrosCliente = allDocs
-                  .map((d) => ProgresoPredioModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+                  .map((d) => ProgresoPredioModel.fromMap(d.id, d.data()))
                   .where((r) =>
                       (widget.clienteId.isNotEmpty && r.clienteId == widget.clienteId) ||
                       r.clienteNombre.trim().toLowerCase() == busqNombre)
-                  .toList();
+                  .toList()
+                ..sort((a, b) => b.fecha.compareTo(a.fecha));
 
               final filtrados = _filtroEtapa == 'TODAS'
                   ? registrosCliente
@@ -572,15 +574,19 @@ class _ProgresoPredioDialogState extends State<ProgresoPredioDialog> {
                                             separatorBuilder: (_, _) => const SizedBox(width: 8),
                                             itemBuilder: (_, fIdx) {
                                               final b64 = r.fotosBase64[fIdx];
+                                              final bytes = Base64ImageCache.decode(b64);
+                                              if (bytes == null) return const SizedBox.shrink();
                                               return GestureDetector(
                                                 onTap: () => _verImagenCompleta(context, b64, r.etapaLabel),
                                                 child: ClipRRect(
                                                   borderRadius: BorderRadius.circular(10),
                                                   child: Image.memory(
-                                                    base64Decode(b64),
+                                                    bytes,
                                                     width: 145,
                                                     height: 115,
                                                     fit: BoxFit.cover,
+                                                    gaplessPlayback: true,
+                                                    cacheWidth: 360,
                                                   ),
                                                 ),
                                               );

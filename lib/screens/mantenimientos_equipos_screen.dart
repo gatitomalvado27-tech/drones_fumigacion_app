@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../models/mantenimiento_equipo_model.dart';
 import '../theme/agro_theme.dart';
 import '../widgets/registro_mantenimiento_dialog.dart';
+import '../services/firestore_cache_service.dart';
 
 class MantenimientosEquiposScreen extends StatefulWidget {
   final bool comoWidget;
@@ -18,6 +19,13 @@ class _MantenimientosEquiposScreenState extends State<MantenimientosEquiposScree
   String _busqueda = '';
   String _filtroCategoria = 'TODAS';
   String _filtroEstado = 'TODOS';
+  final TextEditingController _busquedaController = TextEditingController();
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
 
   Future<void> _cambiarEstado(MantenimientoEquipoModel m, String nuevoEstado) async {
     if (m.id == null) return;
@@ -69,29 +77,28 @@ class _MantenimientosEquiposScreenState extends State<MantenimientosEquiposScree
     final cardBg = AgroTheme.getCard(context);
     final border = AgroTheme.getBorder(context);
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('mantenimientos_equipos')
-          .orderBy('fechaInicio', descending: true)
-          .snapshots(),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirestoreCacheService.instance.collectionStream('mantenimientos_equipos'),
+      initialData: FirestoreCacheService.instance.lastSnapshot('mantenimientos_equipos'),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (!snapshot.hasData) {
           return Center(child: CircularProgressIndicator(color: primary));
         }
 
         final todos = (snapshot.data?.docs ?? [])
-            .map((d) => MantenimientoEquipoModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-            .toList();
+            .map((d) => MantenimientoEquipoModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) => b.fechaInicio.compareTo(a.fechaInicio));
 
         final filtrados = todos.where((m) {
           if (_filtroCategoria != 'TODAS' && m.categoriaEquipo != _filtroCategoria) return false;
           if (_filtroEstado != 'TODOS' && m.estado != _filtroEstado) return false;
           if (_busqueda.isNotEmpty) {
-            final q = _busqueda.toLowerCase();
-            return m.nombreEquipo.toLowerCase().contains(q) ||
-                m.tipoMantenimiento.toLowerCase().contains(q) ||
-                m.responsable.toLowerCase().contains(q) ||
-                m.observaciones.toLowerCase().contains(q);
+            final q = FirestoreCacheService.normalizarBusqueda(_busqueda);
+            return FirestoreCacheService.normalizarBusqueda(m.nombreEquipo).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(m.tipoMantenimiento).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(m.responsable).contains(q) ||
+                FirestoreCacheService.normalizarBusqueda(m.observaciones).contains(q);
           }
           return true;
         }).toList();
@@ -104,9 +111,19 @@ class _MantenimientosEquiposScreenState extends State<MantenimientosEquiposScree
                 children: [
                   Expanded(
                     child: TextField(
+                      controller: _busquedaController,
                       decoration: InputDecoration(
                         hintText: 'Buscar por equipo, técnico o tipo...',
                         prefixIcon: Icon(Icons.search, size: 19, color: subtext),
+                        suffixIcon: _busqueda.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 17),
+                                onPressed: () {
+                                  _busquedaController.clear();
+                                  setState(() => _busqueda = '');
+                                },
+                              )
+                            : null,
                         isDense: true,
                       ),
                       onChanged: (v) => setState(() => _busqueda = v.trim()),

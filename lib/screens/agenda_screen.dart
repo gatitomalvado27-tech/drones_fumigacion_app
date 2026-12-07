@@ -6,11 +6,13 @@ import '../theme/agro_theme.dart';
 import '../models/cliente_model.dart';
 import '../models/servicio_model.dart';
 import '../models/transaccion_model.dart';
+import '../models/deuda_model.dart';
 import '../utils/crop_helper.dart';
 import '../utils/operaciones_helper.dart';
 import '../services/pdf_service.dart';
 import '../services/notification_service.dart';
 import '../services/contabilidad_auto_service.dart';
+import '../services/firestore_cache_service.dart';
 import '../widgets/progreso_predio_dialog.dart';
 import '../widgets/estado_cuenta_cliente_sheet.dart';
 import '../widgets/gestionar_abonos_servicio_dialog.dart';
@@ -28,6 +30,13 @@ class _AgendaScreenState extends State<AgendaScreen> {
   String _filtroRapido = 'Todos';
   String _criterioOrden = 'HECTAREAS'; // HECTAREAS, FRECUENCIA, FACTURACION, DEUDA, NOMBRE
   bool _alertasRevisadas = false;
+  final TextEditingController _busquedaController = TextEditingController();
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
 
   final NumberFormat _currencyFormat = NumberFormat.currency(
     locale: 'es_CO',
@@ -123,18 +132,28 @@ class _AgendaScreenState extends State<AgendaScreen> {
                   border: Border.all(color: borderColor.withValues(alpha: 0.4)),
                 ),
                 child: TextField(
+                  controller: _busquedaController,
                   style: TextStyle(color: onSurface),
                   decoration: InputDecoration(
                     hintText: 'Buscar clientes, fincas, municipios...',
                     hintStyle: TextStyle(color: onSurfaceVariant, fontSize: 13),
                     prefixIcon: Icon(Icons.search, color: onSurfaceVariant, size: 20),
+                    suffixIcon: _busqueda.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              _busquedaController.clear();
+                              setState(() => _busqueda = '');
+                            },
+                          )
+                        : null,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                   onChanged: (val) {
-                    setState(() => _busqueda = val.toLowerCase());
+                    setState(() => _busqueda = FirestoreCacheService.normalizarBusqueda(val));
                   },
                 ),
               ),
@@ -220,13 +239,14 @@ class _AgendaScreenState extends State<AgendaScreen> {
 
             const SizedBox(height: 10),
 
-            // LISTA DE CLIENTES EN TIEMPO REAL CON HISTORIAL DE SERVICIOS
+            // LISTA DE CLIENTES EN TIEMPO REAL CON HISTORIAL DE SERVICIOS (PRE-INDEXADO O(N))
             Expanded(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance.collection('servicios').snapshots(),
+              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: FirestoreCacheService.instance.collectionStream('servicios'),
+                initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
                 builder: (context, snapServicios) {
                   final todosServicios = (snapServicios.data?.docs ?? [])
-                      .map((d) => ServicioModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+                      .map((d) => ServicioModel.fromMap(d.id, d.data()))
                       .toList();
 
                   // Comprobación adaptativa de mora y notificaciones
@@ -237,14 +257,28 @@ class _AgendaScreenState extends State<AgendaScreen> {
                     });
                   }
 
-                  return StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance.collection('clientes').snapshots(),
+                  // Pre-indexación O(S) de servicios por clienteId y por nombre normalizado
+                  final Map<String, List<ServicioModel>> porClienteId = {};
+                  final Map<String, List<ServicioModel>> porNombreNorm = {};
+                  for (final s in todosServicios) {
+                    if (s.clienteId.isNotEmpty) {
+                      (porClienteId[s.clienteId] ??= []).add(s);
+                    }
+                    final nomKey = FirestoreCacheService.normalizarBusqueda(s.clienteNombre);
+                    if (nomKey.isNotEmpty) {
+                      (porNombreNorm[nomKey] ??= []).add(s);
+                    }
+                  }
+
+                  return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: FirestoreCacheService.instance.collectionStream('clientes'),
+                    initialData: FirestoreCacheService.instance.lastSnapshot('clientes'),
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
+                      if (!snapshot.hasData) {
                         return Center(child: CircularProgressIndicator(color: primary));
                       }
 
-                      if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                      if (snapshot.data!.docs.isEmpty) {
                         return Center(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -264,48 +298,74 @@ class _AgendaScreenState extends State<AgendaScreen> {
                       }
 
                       final docs = snapshot.data!.docs;
-                      final todosClientes = docs.map((doc) {
-                        return ClienteModel.fromMap(doc.id, doc.data() as Map<String, dynamic>);
-                      }).toList();
+                      final todosClientes = docs
+                          .map((doc) => ClienteModel.fromMap(doc.id, doc.data()))
+                          .toList();
 
                       final clientesFiltrados = todosClientes.where((c) {
                         if (_filtroRapido == 'Activos' && !c.activo) return false;
                         if (_filtroRapido == 'Inactivos' && c.activo) return false;
 
                         if (_busqueda.isNotEmpty) {
-                          final matchNombre = c.nombre.toLowerCase().contains(_busqueda);
-                          final matchCedula = c.cedula.toLowerCase().contains(_busqueda);
-                          final matchUbicacion = c.ubicacion.toLowerCase().contains(_busqueda);
-                          final matchTelefono = c.telefono.toLowerCase().contains(_busqueda);
+                          final matchNombre = FirestoreCacheService.normalizarBusqueda(c.nombre).contains(_busqueda);
+                          final matchCedula = FirestoreCacheService.normalizarBusqueda(c.cedula).contains(_busqueda);
+                          final matchUbicacion = FirestoreCacheService.normalizarBusqueda(c.ubicacion).contains(_busqueda);
+                          final matchTelefono = FirestoreCacheService.normalizarBusqueda(c.telefono).contains(_busqueda);
                           return matchNombre || matchCedula || matchUbicacion || matchTelefono;
                         }
                         return true;
                       }).toList();
 
-                      // ORDENAMIENTO MINUCIOSO E INTELIGENTE
-                      clientesFiltrados.sort((a, b) {
-                        final sA = todosServicios.where((s) => (a.id != null && s.clienteId == a.id) || s.clienteNombre.trim().toLowerCase() == a.nombre.trim().toLowerCase()).toList();
-                        final sB = todosServicios.where((s) => (b.id != null && s.clienteId == b.id) || s.clienteNombre.trim().toLowerCase() == b.nombre.trim().toLowerCase()).toList();
+                      // Asociación y métricas precalculadas una sola vez O(C)
+                      final Map<ClienteModel, List<ServicioModel>> serviciosDeCliente = {};
+                      final Map<ClienteModel, double> metricasOrden = {};
+
+                      for (final c in clientesFiltrados) {
+                        final seenIds = <String>{};
+                        final lista = <ServicioModel>[];
+                        if (c.id != null && c.id!.isNotEmpty) {
+                          for (final s in (porClienteId[c.id!] ?? const <ServicioModel>[])) {
+                            final k = s.id ?? '${s.hashCode}';
+                            if (seenIds.add(k)) lista.add(s);
+                          }
+                        }
+                        final nomKey = FirestoreCacheService.normalizarBusqueda(c.nombre);
+                        for (final s in (porNombreNorm[nomKey] ?? const <ServicioModel>[])) {
+                          final k = s.id ?? '${s.hashCode}';
+                          if (seenIds.add(k)) lista.add(s);
+                        }
+                        serviciosDeCliente[c] = lista;
 
                         switch (_criterioOrden) {
                           case 'HECTAREAS':
-                            final haA = sA.where((s) => s.estado != 'CANCELADO').fold<double>(0.0, (acc, s) => acc + s.hectareas);
-                            final haB = sB.where((s) => s.estado != 'CANCELADO').fold<double>(0.0, (acc, s) => acc + s.hectareas);
-                            return haB.compareTo(haA);
+                            metricasOrden[c] = lista
+                                .where((s) => s.estado != 'CANCELADO')
+                                .fold<double>(0.0, (acc, s) => acc + s.hectareas);
+                            break;
                           case 'FRECUENCIA':
-                            return sB.length.compareTo(sA.length);
+                            metricasOrden[c] = lista.length.toDouble();
+                            break;
                           case 'FACTURACION':
-                            final dinA = sA.where((s) => s.estado != 'CANCELADO').fold<double>(0.0, (acc, s) => acc + s.precioTotal);
-                            final dinB = sB.where((s) => s.estado != 'CANCELADO').fold<double>(0.0, (acc, s) => acc + s.precioTotal);
-                            return dinB.compareTo(dinA);
+                            metricasOrden[c] = lista
+                                .where((s) => s.estado != 'CANCELADO')
+                                .fold<double>(0.0, (acc, s) => acc + s.precioTotal);
+                            break;
                           case 'DEUDA':
-                            final deudaA = sA.where((s) => s.estado == 'COMPLETADO' && s.estadoPago != 'PAGADO').fold<double>(0.0, (acc, s) => acc + s.saldoPendiente);
-                            final deudaB = sB.where((s) => s.estado == 'COMPLETADO' && s.estadoPago != 'PAGADO').fold<double>(0.0, (acc, s) => acc + s.saldoPendiente);
-                            return deudaB.compareTo(deudaA);
-                          case 'NOMBRE':
+                            metricasOrden[c] = lista
+                                .where((s) => s.estado == 'COMPLETADO' && s.estadoPago != 'PAGADO')
+                                .fold<double>(0.0, (acc, s) => acc + s.saldoPendiente);
+                            break;
                           default:
-                            return a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase());
+                            metricasOrden[c] = 0.0;
                         }
+                      }
+
+                      clientesFiltrados.sort((a, b) {
+                        if (_criterioOrden == 'NOMBRE') {
+                          return FirestoreCacheService.normalizarBusqueda(a.nombre)
+                              .compareTo(FirestoreCacheService.normalizarBusqueda(b.nombre));
+                        }
+                        return (metricasOrden[b] ?? 0.0).compareTo(metricasOrden[a] ?? 0.0);
                       });
 
                       if (clientesFiltrados.isEmpty) {
@@ -319,11 +379,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
                         itemCount: clientesFiltrados.length,
                         itemBuilder: (context, index) {
                           final cliente = clientesFiltrados[index];
-                          final serviciosCliente = todosServicios.where((s) {
-                            final matchId = cliente.id != null && s.clienteId == cliente.id;
-                            final matchNombre = s.clienteNombre.trim().toLowerCase() == cliente.nombre.trim().toLowerCase();
-                            return matchId || matchNombre;
-                          }).toList();
+                          final serviciosCliente = serviciosDeCliente[cliente] ?? const <ServicioModel>[];
 
                           return _buildClientCard(
                             cliente,
@@ -841,49 +897,14 @@ class _AgendaScreenState extends State<AgendaScreen> {
     );
   }
 
-  /// Módulo de Clientes 360° con desglose de solicitudes, cultivos fumigados, direcciones y facturación
-  void _mostrarDetallesCliente360(BuildContext context, ClienteModel cliente, List<ServicioModel> servicios) {
+  /// Módulo de Clientes 360° con actualización en tiempo real y corrección limpia de abonos
+  void _mostrarDetallesCliente360(BuildContext context, ClienteModel cliente, List<ServicioModel> serviciosIniciales) {
     final primary = Theme.of(context).colorScheme.primary;
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
     final cardBg = Theme.of(context).colorScheme.surface;
-
-    final totalVuelos = servicios.length;
-    final completados = servicios.where((s) => s.estado == 'COMPLETADO').length;
-    final programados = servicios.where((s) => s.estado == 'PROGRAMADO' || s.estado == 'EN_PROCESO').length;
-    final cancelados = servicios.where((s) => s.estado == 'CANCELADO').length;
-
-    final totalHa = servicios.where((s) => s.estado != 'CANCELADO').fold<double>(0.0, (acc, s) => acc + s.hectareas);
-    final totalDinero = servicios.where((s) => s.estado != 'CANCELADO').fold<double>(0.0, (acc, s) => acc + s.precioTotal);
-
-    // Conteo por cultivo
-    final Map<String, int> conteoCultivos = {};
-    final Map<String, double> hectareasCultivos = {};
-    for (var s in servicios) {
-      conteoCultivos[s.cultivo] = (conteoCultivos[s.cultivo] ?? 0) + 1;
-      hectareasCultivos[s.cultivo] = (hectareasCultivos[s.cultivo] ?? 0.0) + (s.estado != 'CANCELADO' ? s.hectareas : 0.0);
-    }
-
-    // Insumos / químicos únicos
-    final quimicos = servicios
-        .map((s) => s.productoQuimico.trim())
-        .where((q) => q.isNotEmpty)
-        .toSet()
-        .toList();
-
-    // Direcciones / Fincas únicas
-    final fincas = servicios
-        .map((s) => s.fincaUbicacion.trim())
-        .where((f) => f.isNotEmpty)
-        .toSet()
-        .toList();
-    if (cliente.ubicacion.isNotEmpty && !fincas.contains(cliente.ubicacion.trim())) {
-      fincas.insert(0, cliente.ubicacion.trim());
-    }
-
-    // Ordenar servicios por fecha descendente
-    final serviciosOrdenados = List<ServicioModel>.from(servicios)
-      ..sort((a, b) => b.fecha.compareTo(a.fecha));
+    final borderColor = Theme.of(context).colorScheme.outlineVariant;
+    final nombreClienteNorm = FirestoreCacheService.normalizarBusqueda(cliente.nombre);
 
     showModalBottomSheet(
       context: context,
@@ -894,601 +915,911 @@ class _AgendaScreenState extends State<AgendaScreen> {
       ),
       builder: (ctx) {
         return DraggableScrollableSheet(
-          initialChildSize: 0.85,
+          initialChildSize: 0.88,
           minChildSize: 0.5,
           maxChildSize: 0.95,
           expand: false,
           builder: (_, scrollController) {
-            return SingleChildScrollView(
-              controller: scrollController,
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Asa superior
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade400,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
+            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirestoreCacheService.instance.collectionStream('servicios'),
+              initialData: FirestoreCacheService.instance.lastSnapshot('servicios'),
+              builder: (context, snapServ) {
+                return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirestoreCacheService.instance.collectionStream('deudas'),
+                  initialData: FirestoreCacheService.instance.lastSnapshot('deudas'),
+                  builder: (context, snapDeudas) {
+                    final List<ServicioModel> servicios = snapServ.hasData
+                        ? snapServ.data!.docs
+                            .map((d) => ServicioModel.fromMap(d.id, d.data()))
+                            .where((s) {
+                              final matchId = cliente.id != null && cliente.id!.isNotEmpty && s.clienteId == cliente.id;
+                              final matchNom = FirestoreCacheService.normalizarBusqueda(s.clienteNombre) == nombreClienteNorm;
+                              return matchId || matchNom;
+                            })
+                            .toList()
+                        : serviciosIniciales;
 
-                  // Cabecera Cliente
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              cliente.nombre,
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: onSurface,
+                    final List<DeudaModel> deudasCliente = snapDeudas.hasData
+                        ? snapDeudas.data!.docs
+                            .map((d) => DeudaModel.fromMap(d.id, d.data()))
+                            .where((d) => FirestoreCacheService.normalizarBusqueda(d.clienteNombre) == nombreClienteNorm)
+                            .toList()
+                        : const <DeudaModel>[];
+
+                    final totalVuelos = servicios.length;
+                    final completados = servicios.where((s) => s.estado == 'COMPLETADO').length;
+                    final programados = servicios.where((s) => s.estado == 'PROGRAMADO' || s.estado == 'EN_PROCESO').length;
+                    final cancelados = servicios.where((s) => s.estado == 'CANCELADO').length;
+
+                    final totalHa = servicios
+                        .where((s) => s.estado != 'CANCELADO')
+                        .fold<double>(0.0, (acc, s) => acc + s.hectareas);
+                    final totalDinero = servicios
+                        .where((s) => s.estado != 'CANCELADO')
+                        .fold<double>(0.0, (acc, s) => acc + s.precioTotal);
+                    final totalAbonadoVuelos = servicios
+                        .where((s) => s.estado != 'CANCELADO')
+                        .fold<double>(0.0, (acc, s) => acc + s.totalAbonado);
+                    final totalSaldoVuelos = servicios
+                        .where((s) => s.estado != 'CANCELADO' && !s.pagado)
+                        .fold<double>(0.0, (acc, s) => acc + s.saldoPendiente);
+
+                    // Conteo por cultivo
+                    final Map<String, int> conteoCultivos = {};
+                    final Map<String, double> hectareasCultivos = {};
+                    for (final s in servicios) {
+                      conteoCultivos[s.cultivo] = (conteoCultivos[s.cultivo] ?? 0) + 1;
+                      hectareasCultivos[s.cultivo] =
+                          (hectareasCultivos[s.cultivo] ?? 0.0) + (s.estado != 'CANCELADO' ? s.hectareas : 0.0);
+                    }
+
+                    // Insumos / químicos únicos
+                    final quimicos = servicios
+                        .map((s) => s.productoQuimico.trim())
+                        .where((q) => q.isNotEmpty)
+                        .toSet()
+                        .toList();
+
+                    // Direcciones / Fincas únicas
+                    final fincas = servicios
+                        .map((s) => s.fincaUbicacion.trim())
+                        .where((f) => f.isNotEmpty)
+                        .toSet()
+                        .toList();
+                    if (cliente.ubicacion.isNotEmpty && !fincas.contains(cliente.ubicacion.trim())) {
+                      fincas.insert(0, cliente.ubicacion.trim());
+                    }
+
+                    // Ordenar servicios por fecha descendente
+                    final serviciosOrdenados = List<ServicioModel>.from(servicios)
+                      ..sort((a, b) => b.fecha.compareTo(a.fecha));
+
+                    return SingleChildScrollView(
+                      controller: scrollController,
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Asa superior
+                          Center(
+                            child: Container(
+                              width: 40,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade400,
+                                borderRadius: BorderRadius.circular(2),
                               ),
                             ),
-                            if (cliente.cedula.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                '🪪 C.C. / NIT: ${cliente.cedula}',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: primary),
+                          ),
+                          const SizedBox(height: 16),
+
+                          // Cabecera Cliente
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      cliente.nombre,
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.bold,
+                                        color: onSurface,
+                                      ),
+                                    ),
+                                    if (cliente.cedula.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '🪪 C.C. / NIT: ${cliente.cedula}',
+                                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: primary),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '📍 ${cliente.ubicacion}',
+                                      style: TextStyle(fontSize: 14, color: onSurfaceVariant),
+                                    ),
+                                    Text(
+                                      '📞 ${cliente.telefono}',
+                                      style: TextStyle(fontSize: 13, color: onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Editar Cliente / Cédula',
+                                icon: Icon(Icons.edit_outlined, color: primary),
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _mostrarDialogoEditarCliente(context, cliente);
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.close),
+                                onPressed: () => Navigator.pop(ctx),
                               ),
                             ],
-                            const SizedBox(height: 4),
-                            Text(
-                              '📍 ${cliente.ubicacion}',
-                              style: TextStyle(fontSize: 14, color: onSurfaceVariant),
-                            ),
-                            Text(
-                              '📞 ${cliente.telefono}',
-                              style: TextStyle(fontSize: 13, color: onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Editar Cliente / Cédula',
-                        icon: Icon(Icons.edit_outlined, color: primary),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _mostrarDialogoEditarCliente(context, cliente);
-                        },
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
+                          ),
 
-                  const SizedBox(height: 14),
+                          const SizedBox(height: 14),
 
-                  // Barra de Acciones Directas
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.green,
-                            side: const BorderSide(color: Colors.green),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          icon: const Icon(Icons.phone, size: 18),
-                          label: const Text('Llamar'),
-                          onPressed: () => _llamarCliente(cliente.telefono),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF25D366),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          icon: const Icon(Icons.chat, size: 18),
-                          label: const Text('WhatsApp'),
-                          onPressed: () => _abrirWhatsAppCliente(cliente.telefono, cliente.nombre),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: primary,
-                            foregroundColor: Colors.black,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          icon: const Icon(Icons.add_task, size: 18),
-                          label: const Text('Agendar'),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => ServiciosScreen(clientePreseleccionado: cliente),
+                          // Barra de Acciones Directas
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.green,
+                                    side: const BorderSide(color: Colors.green),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.phone, size: 18),
+                                  label: const Text('Llamar'),
+                                  onPressed: () => _llamarCliente(cliente.telefono),
+                                ),
                               ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  // Segunda fila de acciones 360: Progreso Fotográfico del Predio y Estado de Cuenta PDF
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF00897B),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF25D366),
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.chat, size: 18),
+                                  label: const Text('WhatsApp'),
+                                  onPressed: () => _abrirWhatsAppCliente(cliente.telefono, cliente.nombre),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: primary,
+                                    foregroundColor: Colors.black,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.add_task, size: 18),
+                                  label: const Text('Agendar'),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => ServiciosScreen(clientePreseleccionado: cliente),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
-                          icon: const Icon(Icons.photo_camera_back_outlined, size: 18),
-                          label: const Text('Progreso del Predio', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
-                          onPressed: () {
-                            ProgresoPredioDialog.mostrar(
-                              context,
-                              clienteId: cliente.id ?? '',
-                              clienteNombre: cliente.nombre,
-                              clienteCedula: cliente.cedula,
-                              fincaUbicacion: cliente.ubicacion,
-                              cultivoInicial: cliente.cultivoPrincipal ??
-                                  (conteoCultivos.isNotEmpty ? conteoCultivos.keys.first : 'Arroz'),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.redAccent,
-                            side: const BorderSide(color: Colors.redAccent),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+
+                          const SizedBox(height: 10),
+
+                          // Segunda fila de acciones 360: Progreso Fotográfico del Predio y Estado de Cuenta PDF
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF00897B),
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.photo_camera_back_outlined, size: 18),
+                                  label: const Text('Progreso del Predio', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                                  onPressed: () {
+                                    ProgresoPredioDialog.mostrar(
+                                      context,
+                                      clienteId: cliente.id ?? '',
+                                      clienteNombre: cliente.nombre,
+                                      clienteCedula: cliente.cedula,
+                                      fincaUbicacion: cliente.ubicacion,
+                                      cultivoInicial: cliente.cultivoPrincipal ??
+                                          (conteoCultivos.isNotEmpty ? conteoCultivos.keys.first : 'Arroz'),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.redAccent,
+                                    side: const BorderSide(color: Colors.redAccent),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.picture_as_pdf, size: 18),
+                                  label: const Text('Estado Cuenta PDF', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                                  onPressed: () {
+                                    final activos = servicios.where((s) => s.estado != 'CANCELADO').toList();
+                                    if (activos.isEmpty) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Este cliente aún no tiene programaciones para generar estado de cuenta.')),
+                                      );
+                                      return;
+                                    }
+                                    EstadoCuentaClienteSheet.mostrar(
+                                      context,
+                                      clienteNombre: cliente.nombre,
+                                      clienteCedula: cliente.cedula,
+                                      fincaUbicacion: cliente.ubicacion,
+                                      clienteTelefono: cliente.telefono,
+                                      todosServiciosCliente: activos,
+                                      saldoAFavorCliente: cliente.saldoAFavor,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
-                          icon: const Icon(Icons.picture_as_pdf, size: 18),
-                          label: const Text('Estado Cuenta PDF', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
-                          onPressed: () {
-                            final activos = servicios.where((s) => s.estado != 'CANCELADO').toList();
-                            if (activos.isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Este cliente aún no tiene programaciones para generar estado de cuenta.')),
-                              );
-                              return;
-                            }
-                            EstadoCuentaClienteSheet.mostrar(
-                              context,
-                              clienteNombre: cliente.nombre,
-                              clienteCedula: cliente.cedula,
-                              fincaUbicacion: cliente.ubicacion,
-                              clienteTelefono: cliente.telefono,
-                              todosServiciosCliente: activos,
-                              saldoAFavorCliente: cliente.saldoAFavor,
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
 
-                  const SizedBox(height: 16),
+                          const SizedBox(height: 16),
 
-                  // TARJETA DE SALDO A FAVOR Y ANTICIPOS PARA FUTURAS PROGRAMACIONES
-                  StreamBuilder<DocumentSnapshot>(
-                    stream: cliente.id != null
-                        ? FirebaseFirestore.instance.collection('clientes').doc(cliente.id).snapshots()
-                        : null,
-                    builder: (context, snapCliente) {
-                      double saldoFavorVivo = cliente.saldoAFavor;
-                      if (snapCliente.hasData && snapCliente.data != null && snapCliente.data!.exists) {
-                        final data = snapCliente.data!.data() as Map<String, dynamic>?;
-                        if (data != null) {
-                          saldoFavorVivo = (data['saldoAFavor'] ?? 0.0).toDouble();
-                        }
-                      }
+                          // TARJETA DE SALDO A FAVOR Y ANTICIPOS (SINCRONIZADA EN TIEMPO REAL)
+                          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                            stream: FirestoreCacheService.instance.collectionStream('clientes'),
+                            initialData: FirestoreCacheService.instance.lastSnapshot('clientes'),
+                            builder: (context, snapClientes) {
+                              double saldoFavorVivo = cliente.saldoAFavor;
+                              if (snapClientes.hasData && cliente.id != null) {
+                                for (final doc in snapClientes.data!.docs) {
+                                  if (doc.id == cliente.id) {
+                                    saldoFavorVivo = (doc.data()['saldoAFavor'] ?? 0.0).toDouble();
+                                    break;
+                                  }
+                                }
+                              }
 
-                      final vuelosPendientesDePago = serviciosOrdenados
-                          .where((s) => s.estado != 'CANCELADO' && !s.pagado && s.saldoPendiente > 0)
-                          .toList();
+                              final vuelosPendientesDePago = serviciosOrdenados
+                                  .where((s) => s.estado != 'CANCELADO' && !s.pagado && s.saldoPendiente > 0)
+                                  .toList();
 
-                      return Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.teal.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Colors.teal.withValues(alpha: 0.45), width: 1.5),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
+                              return Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.teal.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.teal.withValues(alpha: 0.45), width: 1.5),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Icon(Icons.account_balance_wallet, color: Colors.teal, size: 22),
-                                    const SizedBox(width: 8),
-                                    Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        const Text(
-                                          'Saldo a Favor (Anticipos)',
-                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.teal),
+                                        Row(
+                                          children: [
+                                            const Icon(Icons.account_balance_wallet, color: Colors.teal, size: 22),
+                                            const SizedBox(width: 8),
+                                            Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                const Text(
+                                                  'Saldo a Favor (Anticipos)',
+                                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.teal),
+                                                ),
+                                                Text(
+                                                  'Para futuras programaciones o abonos',
+                                                  style: TextStyle(fontSize: 10.5, color: onSurfaceVariant),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
                                         ),
                                         Text(
-                                          'Para futuras programaciones o abonos',
-                                          style: TextStyle(fontSize: 10.5, color: onSurfaceVariant),
+                                          _currencyFormat.format(saldoFavorVivo),
+                                          style: const TextStyle(
+                                            fontSize: 19,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.teal,
+                                          ),
                                         ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: Colors.teal,
+                                            side: const BorderSide(color: Colors.teal),
+                                            visualDensity: VisualDensity.compact,
+                                          ),
+                                          icon: const Icon(Icons.add_card, size: 16),
+                                          label: const Text('Abonar Anticipo', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                          onPressed: () => _mostrarDialogoRegistrarAnticipo(context, cliente),
+                                        ),
+                                        if (saldoFavorVivo > 0)
+                                          OutlinedButton.icon(
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: Colors.orangeAccent,
+                                              side: const BorderSide(color: Colors.orangeAccent),
+                                              visualDensity: VisualDensity.compact,
+                                            ),
+                                            icon: const Icon(Icons.price_change_outlined, size: 16),
+                                            label: const Text('Corregir / Quitar', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                            onPressed: () => _mostrarDialogoCorregirSaldoAFavor(context, cliente, saldoFavorVivo),
+                                          ),
+                                        if (saldoFavorVivo > 0 && vuelosPendientesDePago.isNotEmpty)
+                                          ElevatedButton.icon(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: Colors.teal,
+                                              foregroundColor: Colors.white,
+                                              visualDensity: VisualDensity.compact,
+                                            ),
+                                            icon: const Icon(Icons.price_check, size: 16),
+                                            label: const Text('Aplicar a Vuelo', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                            onPressed: () => _mostrarDialogoAplicarSaldoAVuelo(
+                                              context,
+                                              cliente: cliente,
+                                              saldoAFavorDisponible: saldoFavorVivo,
+                                              vuelosPendientes: vuelosPendientesDePago,
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ],
                                 ),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
+                              );
+                            },
+                          ),
+
+                          // SECCIÓN DE DEUDAS DIRECTAS DEL CLIENTE (SI EXISTEN) CON CORRECCIÓN DE ABONO
+                          if (deudasCliente.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            Text(
+                              '🧾 Deudas Directas del Cliente (${deudasCliente.length})',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: onSurface),
+                            ),
+                            const SizedBox(height: 8),
+                            for (final d in deudasCliente)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: cardBg,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: borderColor.withValues(alpha: 0.45)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      _currencyFormat.format(saldoFavorVivo),
-                                      style: const TextStyle(
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.teal,
-                                      ),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            d.concepto,
+                                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: onSurface),
+                                          ),
+                                        ),
+                                        Text(
+                                          d.pagada
+                                              ? 'Pagada (${_currencyFormat.format(d.montoTotal)})'
+                                              : 'Resta: ${_currencyFormat.format(d.saldoPendiente)}',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: d.pagada ? Colors.green : Colors.orangeAccent,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    if (saldoFavorVivo > 0)
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        tooltip: 'Corregir o quitar saldo a favor',
-                                        icon: const Icon(Icons.price_change_outlined, size: 19, color: Colors.orangeAccent),
-                                        onPressed: () => _mostrarDialogoCorregirSaldoAFavor(context, cliente, saldoFavorVivo),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Total: ${_currencyFormat.format(d.montoTotal)} • Abonado: ${_currencyFormat.format(d.abonos)}',
+                                      style: TextStyle(fontSize: 11.5, color: onSurfaceVariant),
+                                    ),
+                                    if (d.abonos > 0 || d.pagada) ...[
+                                      const SizedBox(height: 8),
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            visualDensity: VisualDensity.compact,
+                                            foregroundColor: Colors.orangeAccent,
+                                            side: const BorderSide(color: Colors.orangeAccent),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                          ),
+                                          icon: const Icon(Icons.price_change_outlined, size: 15),
+                                          label: const Text(
+                                            'Corregir o Quitar Abono',
+                                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                                          ),
+                                          onPressed: () => _mostrarDialogoCorregirAbonoDeuda360(context, d),
+                                        ),
                                       ),
+                                    ],
                                   ],
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.teal,
-                                      side: const BorderSide(color: Colors.teal),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    icon: const Icon(Icons.add_card, size: 16),
-                                    label: const Text('Abonar Anticipo', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                                    onPressed: () => _mostrarDialogoRegistrarAnticipo(context, cliente),
-                                  ),
-                                ),
-                                if (saldoFavorVivo > 0 && vuelosPendientesDePago.isNotEmpty) ...[
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: ElevatedButton.icon(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: Colors.teal,
-                                        foregroundColor: Colors.white,
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      icon: const Icon(Icons.price_check, size: 16),
-                                      label: const Text('Aplicar a Vuelo', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                                      onPressed: () => _mostrarDialogoAplicarSaldoAVuelo(
-                                        context,
-                                        cliente: cliente,
-                                        saldoAFavorDisponible: saldoFavorVivo,
-                                        vuelosPendientes: vuelosPendientesDePago,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
+                              ),
                           ],
-                        ),
-                      );
-                    },
-                  ),
 
-                  const Divider(height: 28),
+                          const Divider(height: 28),
 
-                  // MÉTRICAS ACUMULADAS 360°
-                  Text(
-                    '📊 Resumen Histórico 360°',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
-                  ),
-                  const SizedBox(height: 10),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildMetricCard(
-                          'Servicios',
-                          '$totalVuelos',
-                          '$completados compl. | $programados prog. | $cancelados canc.',
-                          Icons.flight,
-                          primary,
-                          cardBg,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _buildMetricCard(
-                          'Área Fumigada',
-                          '${totalHa.toStringAsFixed(1)} Ha',
-                          'Acumulado total',
-                          Icons.landscape,
-                          Colors.blue,
-                          cardBg,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  _buildMetricCard(
-                    'Inversión Total Facturada',
-                    _currencyFormat.format(totalDinero),
-                    '$completados vuelos ejecutados con éxito',
-                    Icons.monetization_on,
-                    Colors.green,
-                    cardBg,
-                    isWide: true,
-                  ),
-
-                  const Divider(height: 28),
-
-                  // CULTIVOS Y PRODUCTOS FUMIGADOS
-                  Text(
-                    '🌾 Cultivos y Tratamientos Realizados',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
-                  ),
-                  const SizedBox(height: 8),
-                  if (conteoCultivos.isEmpty)
-                    Text('No registra fumigaciones aún.', style: TextStyle(color: onSurfaceVariant, fontSize: 13))
-                  else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: conteoCultivos.entries.map((e) {
-                        final ha = hectareasCultivos[e.key] ?? 0.0;
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: primary.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: primary.withValues(alpha: 0.3)),
+                          // MÉTRICAS ACUMULADAS 360°
+                          Text(
+                            '📊 Resumen Histórico 360°',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          const SizedBox(height: 10),
+
+                          Row(
                             children: [
-                              Text(CropHelper.getEmoji(e.key), style: const TextStyle(fontSize: 16)),
-                              const SizedBox(width: 6),
-                              Text(
-                                '${e.key}: ${e.value} ${e.value == 1 ? "vuelo" : "vuelos"} (${ha.toStringAsFixed(1)} Ha)',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: onSurface),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
-
-                  const SizedBox(height: 14),
-
-                  // PRODUCTOS / INSUMOS APLICADOS
-                  Text(
-                    '🧪 Insumos y Químicos Aplicados',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: onSurface),
-                  ),
-                  const SizedBox(height: 6),
-                  if (quimicos.isEmpty)
-                    Text('No hay insumos específicos registrados.', style: TextStyle(color: onSurfaceVariant, fontSize: 13))
-                  else
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: quimicos.map((q) {
-                        return Chip(
-                          backgroundColor: Colors.purple.shade50,
-                          side: BorderSide(color: Colors.purple.shade200),
-                          label: Text(q, style: TextStyle(fontSize: 12, color: Colors.purple.shade900)),
-                          avatar: const Icon(Icons.science, size: 14, color: Colors.purple),
-                        );
-                      }).toList(),
-                    ),
-
-                  const Divider(height: 28),
-
-                  // DIRECCIONES Y FINCAS REGISTRADAS
-                  Text(
-                    '📍 Fincas y Direcciones Asociadas',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
-                  ),
-                  const SizedBox(height: 8),
-                  if (fincas.isEmpty)
-                    Text('No hay ubicaciones registradas.', style: TextStyle(color: onSurfaceVariant, fontSize: 13))
-                  else
-                    Column(
-                      children: fincas.map((f) {
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.pin_drop, size: 16, color: Colors.redAccent),
-                              const SizedBox(width: 8),
                               Expanded(
-                                child: Text(f, style: TextStyle(fontSize: 13, color: onSurface)),
+                                child: _buildMetricCard(
+                                  'Servicios',
+                                  '$totalVuelos',
+                                  '$completados compl. | $programados prog. | $cancelados canc.',
+                                  Icons.flight,
+                                  primary,
+                                  cardBg,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _buildMetricCard(
+                                  'Área Fumigada',
+                                  '${totalHa.toStringAsFixed(1)} Ha',
+                                  'Acumulado total',
+                                  Icons.landscape,
+                                  Colors.blue,
+                                  cardBg,
+                                ),
                               ),
                             ],
                           ),
-                        );
-                      }).toList(),
-                    ),
-
-                  const Divider(height: 28),
-
-                  // HISTORIAL DE VUELOS
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '✈️ Historial de Vuelos (${serviciosOrdenados.length})',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  if (serviciosOrdenados.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      alignment: Alignment.center,
-                      child: Text('No hay vuelos registrados para este cliente.', style: TextStyle(color: onSurfaceVariant)),
-                    )
-                  else
-                    ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: serviciosOrdenados.length,
-                      itemBuilder: (context, i) {
-                        final s = serviciosOrdenados[i];
-                        Color estColor = Colors.blue;
-                        if (s.estado == 'COMPLETADO') estColor = Colors.green;
-                        if (s.estado == 'EN_PROCESO') estColor = Colors.orange;
-                        if (s.estado == 'CANCELADO') estColor = Colors.red;
-
-                        final fechaFmt = DateFormat('dd/MM/yyyy - hh:mm a', 'es').format(s.fecha);
-
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: estColor.withValues(alpha: 0.3)),
-                            color: cardBg,
+                          const SizedBox(height: 10),
+                          _buildMetricCard(
+                            'Inversión Total Facturada',
+                            _currencyFormat.format(totalDinero),
+                            'Abonado: ${_currencyFormat.format(totalAbonadoVuelos)} • Pendiente: ${_currencyFormat.format(totalSaldoVuelos)}',
+                            Icons.monetization_on,
+                            Colors.green,
+                            cardBg,
+                            isWide: true,
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
+
+                          const Divider(height: 28),
+
+                          // CULTIVOS Y PRODUCTOS FUMIGADOS
+                          Text(
+                            '🌾 Cultivos y Tratamientos Realizados',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
+                          ),
+                          const SizedBox(height: 8),
+                          if (conteoCultivos.isEmpty)
+                            Text('No registra fumigaciones aún.', style: TextStyle(color: onSurfaceVariant, fontSize: 13))
+                          else
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: conteoCultivos.entries.map((e) {
+                                final ha = hectareasCultivos[e.key] ?? 0.0;
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: primary.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: primary.withValues(alpha: 0.3)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(CropHelper.getEmoji(s.cultivo), style: const TextStyle(fontSize: 16)),
+                                      Text(CropHelper.getEmoji(e.key), style: const TextStyle(fontSize: 16)),
                                       const SizedBox(width: 6),
-                                      Text('${s.cultivo} (${s.hectareas} Ha)', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                      Text(
+                                        '${e.key}: ${e.value} ${e.value == 1 ? "vuelo" : "vuelos"} (${ha.toStringAsFixed(1)} Ha)',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: onSurface),
+                                      ),
                                     ],
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: estColor.withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      s.estado,
-                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: estColor),
-                                    ),
+                                );
+                              }).toList(),
+                            ),
+
+                          const SizedBox(height: 14),
+
+                          // PRODUCTOS / INSUMOS APLICADOS
+                          Text(
+                            '🧪 Insumos y Químicos Aplicados',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: onSurface),
+                          ),
+                          const SizedBox(height: 6),
+                          if (quimicos.isEmpty)
+                            Text('No hay insumos específicos registrados.', style: TextStyle(color: onSurfaceVariant, fontSize: 13))
+                          else
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: quimicos.map((q) {
+                                return Chip(
+                                  backgroundColor: Colors.purple.shade50,
+                                  side: BorderSide(color: Colors.purple.shade200),
+                                  label: Text(q, style: TextStyle(fontSize: 12, color: Colors.purple.shade900)),
+                                  avatar: const Icon(Icons.science, size: 14, color: Colors.purple),
+                                );
+                              }).toList(),
+                            ),
+
+                          const Divider(height: 28),
+
+                          // DIRECCIONES Y FINCAS REGISTRADAS
+                          Text(
+                            '📍 Fincas y Direcciones Asociadas',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
+                          ),
+                          const SizedBox(height: 8),
+                          if (fincas.isEmpty)
+                            Text('No hay ubicaciones registradas.', style: TextStyle(color: onSurfaceVariant, fontSize: 13))
+                          else
+                            Column(
+                              children: fincas.map((f) {
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                                    borderRadius: BorderRadius.circular(8),
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text('📅 $fechaFmt | 📍 ${s.fincaUbicacion}', style: TextStyle(fontSize: 11, color: onSurfaceVariant)),
-                              if (s.piloto.isNotEmpty || s.dron.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4.0),
-                                  child: Text(
-                                    '👨‍✈️ Piloto: ${s.piloto.isEmpty ? "No asignado" : s.piloto} | 🚁 ${s.dron.isEmpty ? "Dron general" : s.dron}',
-                                    style: TextStyle(fontSize: 11, color: onSurfaceVariant),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.pin_drop, size: 16, color: Colors.redAccent),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(f, style: TextStyle(fontSize: 13, color: onSurface)),
+                                      ),
+                                    ],
                                   ),
+                                );
+                              }).toList(),
+                            ),
+
+                          const Divider(height: 28),
+
+                          // HISTORIAL DE VUELOS Y CORRECCIÓN LIMPIA DE ABONOS
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '✈️ Historial de Vuelos y Abonos (${serviciosOrdenados.length})',
+                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: onSurface),
+                                    ),
+                                    Text(
+                                      'Puedes corregir o quitar cualquier abono directamente en cada vuelo',
+                                      style: TextStyle(fontSize: 11, color: onSurfaceVariant),
+                                    ),
+                                  ],
                                 ),
-                              const SizedBox(height: 6),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Column(
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+
+                          if (serviciosOrdenados.isEmpty)
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              alignment: Alignment.center,
+                              child: Text('No hay vuelos registrados para este cliente.', style: TextStyle(color: onSurfaceVariant)),
+                            )
+                          else
+                            ListView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: serviciosOrdenados.length,
+                              itemBuilder: (context, i) {
+                                final s = serviciosOrdenados[i];
+                                Color estColor = Colors.blue;
+                                if (s.estado == 'COMPLETADO') estColor = Colors.green;
+                                if (s.estado == 'EN_PROCESO') estColor = Colors.orange;
+                                if (s.estado == 'CANCELADO') estColor = Colors.red;
+
+                                final fechaFmt = DateFormat('dd/MM/yyyy - hh:mm a', 'es').format(s.fecha);
+                                final bool tieneAbonoOPago = s.estado != 'CANCELADO' && (s.totalAbonado > 0 || s.pagado);
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(13),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(13),
+                                    border: Border.all(color: estColor.withValues(alpha: 0.32)),
+                                    color: cardBg,
+                                  ),
+                                  child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        _currencyFormat.format(s.precioTotal),
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.green.shade800),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Row(
+                                              children: [
+                                                Text(CropHelper.getEmoji(s.cultivo), style: const TextStyle(fontSize: 16)),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    '${s.cultivo} (${s.hectareas} Ha)',
+                                                    style: const TextStyle(fontWeight: FontWeight.bold),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: estColor.withValues(alpha: 0.15),
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              s.estado,
+                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: estColor),
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      if (!s.pagado && s.totalAbonado > 0)
-                                        Text(
-                                          'Abonado: ${_currencyFormat.format(s.totalAbonado)} | Resta: ${_currencyFormat.format(s.saldoPendiente)}',
-                                          style: const TextStyle(fontSize: 10.5, color: Colors.orange, fontWeight: FontWeight.w600),
-                                        )
-                                      else if (s.pagado)
-                                        const Text(
-                                          '✓ Pagado',
-                                          style: TextStyle(fontSize: 10.5, color: Colors.green, fontWeight: FontWeight.bold),
+                                      const SizedBox(height: 6),
+                                      Text('📅 $fechaFmt | 📍 ${s.fincaUbicacion}', style: TextStyle(fontSize: 11, color: onSurfaceVariant)),
+                                      if (s.piloto.isNotEmpty || s.dron.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 4.0),
+                                          child: Text(
+                                            '👨‍✈️ Piloto: ${s.piloto.isEmpty ? "No asignado" : s.piloto} | 🚁 ${s.dron.isEmpty ? "Dron general" : s.dron}',
+                                            style: TextStyle(fontSize: 11, color: onSurfaceVariant),
+                                          ),
                                         ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  _currencyFormat.format(s.precioTotal),
+                                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: primary),
+                                                ),
+                                                if (!s.pagado && s.totalAbonado > 0)
+                                                  Text(
+                                                    'Abonado: ${_currencyFormat.format(s.totalAbonado)} • Resta: ${_currencyFormat.format(s.saldoPendiente)}',
+                                                    style: const TextStyle(fontSize: 11, color: Colors.orangeAccent, fontWeight: FontWeight.w600),
+                                                  )
+                                                else if (s.pagado)
+                                                  Text(
+                                                    '✓ Pagado (${_currencyFormat.format(s.totalAbonado > 0 ? s.totalAbonado : s.precioTotal)})',
+                                                    style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.bold),
+                                                  )
+                                                else if (s.estado != 'CANCELADO')
+                                                  Text(
+                                                    'Pendiente: ${_currencyFormat.format(s.saldoPendiente)}',
+                                                    style: TextStyle(fontSize: 11, color: onSurfaceVariant),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                visualDensity: VisualDensity.compact,
+                                                icon: const Icon(Icons.photo_camera_back_outlined, size: 18, color: Color(0xFF00897B)),
+                                                tooltip: 'Fotos de Progreso de este Vuelo',
+                                                onPressed: () => ProgresoPredioDialog.mostrar(
+                                                  context,
+                                                  clienteId: cliente.id ?? s.clienteId,
+                                                  clienteNombre: cliente.nombre,
+                                                  clienteCedula: cliente.cedula.isNotEmpty ? cliente.cedula : s.clienteCedula,
+                                                  fincaUbicacion: s.fincaUbicacion,
+                                                  cultivoInicial: s.cultivo,
+                                                  servicioId: s.id,
+                                                  pilotoInicial: s.piloto,
+                                                ),
+                                              ),
+                                              IconButton(
+                                                visualDensity: VisualDensity.compact,
+                                                icon: const Icon(Icons.chat, size: 18, color: Color(0xFF25D366)),
+                                                tooltip: 'Enviar Resumen WhatsApp',
+                                                onPressed: () => WhatsAppService.enviarResumenWhatsApp(s),
+                                              ),
+                                              IconButton(
+                                                visualDensity: VisualDensity.compact,
+                                                icon: const Icon(Icons.picture_as_pdf, size: 18, color: Colors.redAccent),
+                                                tooltip: 'Recibo PDF',
+                                                onPressed: () => PdfService.generarYCompartirOrdenServicio(s),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                      if (tieneAbonoOPago) ...[
+                                        const SizedBox(height: 8),
+                                        SizedBox(
+                                          width: double.infinity,
+                                          child: OutlinedButton.icon(
+                                            style: OutlinedButton.styleFrom(
+                                              visualDensity: VisualDensity.compact,
+                                              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                                              foregroundColor: Colors.orangeAccent,
+                                              side: BorderSide(color: Colors.orangeAccent.withValues(alpha: 0.75)),
+                                              backgroundColor: Colors.orangeAccent.withValues(alpha: 0.08),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                            ),
+                                            icon: const Icon(Icons.price_change_outlined, size: 16),
+                                            label: const Text(
+                                              'Corregir o Quitar Abono',
+                                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                            ),
+                                            onPressed: () => GestionarAbonosServicioDialog.mostrar(context, s),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
-                                  Row(
-                                    children: [
-                                      if (s.totalAbonado > 0 || s.pagado)
-                                        IconButton(
-                                          icon: const Icon(Icons.price_change_outlined, size: 18, color: Colors.orangeAccent),
-                                          tooltip: 'Corregir o quitar abono',
-                                          onPressed: () => GestionarAbonosServicioDialog.mostrar(context, s),
-                                        ),
-                                      IconButton(
-                                        icon: const Icon(Icons.photo_camera_back_outlined, size: 18, color: Color(0xFF00897B)),
-                                        tooltip: 'Fotos de Progreso de este Vuelo',
-                                        onPressed: () => ProgresoPredioDialog.mostrar(
-                                          context,
-                                          clienteId: cliente.id ?? s.clienteId,
-                                          clienteNombre: cliente.nombre,
-                                          clienteCedula: cliente.cedula.isNotEmpty ? cliente.cedula : s.clienteCedula,
-                                          fincaUbicacion: s.fincaUbicacion,
-                                          cultivoInicial: s.cultivo,
-                                          servicioId: s.id,
-                                          pilotoInicial: s.piloto,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.chat, size: 18, color: Color(0xFF25D366)),
-                                        tooltip: 'Enviar Resumen WhatsApp',
-                                        onPressed: () => WhatsAppService.enviarResumenWhatsApp(s),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.picture_as_pdf, size: 18, color: Colors.redAccent),
-                                        tooltip: 'Recibo PDF',
-                                        onPressed: () => PdfService.generarYCompartirOrdenServicio(s),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+                                );
+                              },
+                            ),
 
-                  const SizedBox(height: 20),
-                ],
-              ),
+                          const SizedBox(height: 20),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
             );
           },
         );
       },
+    );
+  }
+
+  void _mostrarDialogoCorregirAbonoDeuda360(BuildContext context, DeudaModel deuda) {
+    if (deuda.id == null) return;
+    final ctrl = TextEditingController(text: deuda.abonos.toStringAsFixed(0));
+    String metodoPago = 'EFECTIVO';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) => AlertDialog(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          title: const Row(
+            children: [
+              Icon(Icons.price_change_outlined, color: Colors.orangeAccent),
+              SizedBox(width: 8),
+              Expanded(child: Text('Corregir o Quitar Abono', style: TextStyle(fontSize: 16))),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(deuda.clienteNombre, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(
+                  '${deuda.concepto} • Total deuda: ${_currencyFormat.format(deuda.montoTotal)}',
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Abono registrado actual: ${_currencyFormat.format(deuda.abonos)}',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.green),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Nueva cifra total abonada (\$)',
+                    prefixText: '\$ ',
+                    helperText: 'Escribe 0 para quitar todo el abono',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: metodoPago,
+                  decoration: const InputDecoration(labelText: 'Cuenta / Método para el ajuste'),
+                  items: TransaccionModel.metodosPagoMap.entries
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 12.5))))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => metodoPago = v ?? 'EFECTIVO'),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AgroTheme.getError(context),
+                      side: BorderSide(color: AgroTheme.getError(context)),
+                    ),
+                    icon: const Icon(Icons.money_off_csred_outlined, size: 16),
+                    label: const Text('Quitar abono (Dejar en \$0)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    onPressed: () async {
+                      await ContabilidadAutoService.ajustarAbonoDeudaDirecta(
+                        deudaId: deuda.id!,
+                        clienteNombre: deuda.clienteNombre,
+                        concepto: deuda.concepto,
+                        montoTotalDeuda: deuda.montoTotal,
+                        abonoAnterior: deuda.abonos,
+                        nuevoTotalAbonado: 0.0,
+                        metodoPago: metodoPago,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          const SnackBar(content: Text('Abono eliminado y contabilidad general actualizada.')),
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            ElevatedButton(
+              onPressed: () async {
+                final val = double.tryParse(ctrl.text.replaceAll('.', '').replaceAll(',', '').trim());
+                if (val == null || val < 0 || val > deuda.montoTotal + 1) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    SnackBar(content: Text('Ingresa una cifra entre \$0 y ${_currencyFormat.format(deuda.montoTotal)}.')),
+                  );
+                  return;
+                }
+                await ContabilidadAutoService.ajustarAbonoDeudaDirecta(
+                  deudaId: deuda.id!,
+                  clienteNombre: deuda.clienteNombre,
+                  concepto: deuda.concepto,
+                  montoTotalDeuda: deuda.montoTotal,
+                  abonoAnterior: deuda.abonos,
+                  nuevoTotalAbonado: val,
+                  metodoPago: metodoPago,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    SnackBar(content: Text('Abono actualizado a ${_currencyFormat.format(val)} en Caja y Cartera.')),
+                  );
+                }
+              },
+              child: const Text('Guardar cifra'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

@@ -16,6 +16,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
+  final Set<int> _pestanasMontadas = {0};
   late final List<Widget> _screens;
 
   @override
@@ -24,7 +25,10 @@ class _HomeScreenState extends State<HomeScreen> {
     _screens = [
       DashboardScreen(
         onVerTodasTareas: () {
-          setState(() => _currentIndex = 2); // Va a la pestaña de Cronograma
+          setState(() {
+            _pestanasMontadas.add(2);
+            _currentIndex = 2; // Va a la pestaña de Cronograma
+          });
         },
       ),
       const AgendaScreen(),
@@ -43,13 +47,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screens = _screens;
-
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: IndexedStack(
         index: _currentIndex,
-        children: screens,
+        children: List<Widget>.generate(
+          _screens.length,
+          (i) => _pestanasMontadas.contains(i) ? _screens[i] : const SizedBox.shrink(),
+        ),
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
@@ -79,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
           unselectedFontSize: 11,
           onTap: (index) {
             setState(() {
+              _pestanasMontadas.add(index);
               _currentIndex = index;
             });
           },

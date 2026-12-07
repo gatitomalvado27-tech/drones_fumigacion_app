@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../models/servicio_model.dart';
 import '../models/transaccion_model.dart';
 import '../services/contabilidad_auto_service.dart';
+import '../services/firestore_cache_service.dart';
 import '../theme/agro_theme.dart';
 
 class GestionarAbonosServicioDialog extends StatefulWidget {
@@ -347,15 +348,13 @@ class _GestionarAbonosServicioDialogState
 
               // LISTA DE ABONOS REGISTRADOS EN CAJA PARA ESTE VUELO
               if (s.id != null)
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('transacciones')
-                      .where('servicioId', isEqualTo: s.id)
-                      .snapshots(),
+                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirestoreCacheService.instance.collectionStream('transacciones'),
+                  initialData: FirestoreCacheService.instance.lastSnapshot('transacciones'),
                   builder: (context, snap) {
                     final docs = (snap.data?.docs ?? [])
-                        .map((d) => TransaccionModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-                        .where((t) => t.tipo == 'INGRESO')
+                        .map((d) => TransaccionModel.fromMap(d.id, d.data()))
+                        .where((t) => t.servicioId == s.id && t.tipo == 'INGRESO')
                         .toList()
                       ..sort((a, b) => b.fecha.compareTo(a.fecha));
 
