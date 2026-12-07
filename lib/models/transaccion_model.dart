@@ -8,6 +8,7 @@ class TransaccionModel {
   DateTime fecha;
   String? clienteNombre;
   String? servicioId;
+  String? deudaId;
   String? pilotoNombre;
   String metodoPago; // 'EFECTIVO', 'BANCOLOMBIA', 'NEQUI', 'DAVIPLATA', 'DAVIVIENDA', 'BANCO_BOGOTA', 'BBVA', 'PSE', 'EN_LINEA', 'OTROS'
 
@@ -21,6 +22,7 @@ class TransaccionModel {
     required this.fecha,
     this.clienteNombre,
     this.servicioId,
+    this.deudaId,
     this.pilotoNombre,
     this.metodoPago = 'EFECTIVO',
   });
@@ -84,6 +86,7 @@ class TransaccionModel {
       'fecha': fecha.toIso8601String(),
       'clienteNombre': clienteNombre,
       'servicioId': servicioId,
+      if (deudaId != null && deudaId!.isNotEmpty) 'deudaId': deudaId,
       if (pilotoNombre != null && pilotoNombre!.isNotEmpty) 'pilotoNombre': pilotoNombre,
       'metodoPago': metodoPago,
     };
@@ -100,6 +103,7 @@ class TransaccionModel {
       fecha: map['fecha'] != null ? DateTime.parse(map['fecha']) : DateTime.now(),
       clienteNombre: map['clienteNombre'],
       servicioId: map['servicioId'],
+      deudaId: map['deudaId']?.toString(),
       pilotoNombre: map['pilotoNombre']?.toString(),
       metodoPago: map['metodoPago'] ?? 'EFECTIVO',
     );

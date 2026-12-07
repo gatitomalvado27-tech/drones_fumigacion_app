@@ -8,6 +8,7 @@ import 'package:drones_fumigacion_app/models/servicio_model.dart';
 import 'package:drones_fumigacion_app/models/transaccion_model.dart';
 import 'package:drones_fumigacion_app/services/agenda_validacion_service.dart';
 import 'package:drones_fumigacion_app/services/balance_mensual_auto_service.dart';
+import 'package:drones_fumigacion_app/services/contabilidad_auto_service.dart';
 import 'package:drones_fumigacion_app/theme/theme_controller.dart';
 import 'package:drones_fumigacion_app/widgets/estado_cuenta_cliente_sheet.dart';
 import 'package:drones_fumigacion_app/widgets/reprogramacion_automatica_dialog.dart';
@@ -358,6 +359,50 @@ void main() {
       expect(elegida.year, 2026);
       expect(elegida.month, 11);
       expect(elegida.day, 30);
+    });
+  });
+
+  group('Corrección y eliminación de abonos', () {
+    test('Recalcula saldo pendiente y estado pagado al cambiar o quitar un abono', () {
+      // Caso 1: Se había registrado por error pago total ($500.000) y se corrige a $50.000
+      final corregido = ContabilidadAutoService.calcularEstadoAbono(
+        montoTotal: 500000,
+        nuevoAbonado: 50000,
+      );
+      expect(corregido.totalAbonado, 50000);
+      expect(corregido.pagado, isFalse);
+      expect(corregido.saldoPendiente, 450000);
+
+      // Caso 2: Quitar abono por completo ($0)
+      final sinAbono = ContabilidadAutoService.calcularEstadoAbono(
+        montoTotal: 500000,
+        nuevoAbonado: 0,
+      );
+      expect(sinAbono.totalAbonado, 0);
+      expect(sinAbono.pagado, isFalse);
+      expect(sinAbono.saldoPendiente, 500000);
+
+      // Caso 3: Abono cubre el total -> queda pagado
+      final pagado = ContabilidadAutoService.calcularEstadoAbono(
+        montoTotal: 500000,
+        nuevoAbonado: 500000,
+      );
+      expect(pagado.totalAbonado, 500000);
+      expect(pagado.pagado, isTrue);
+      expect(pagado.saldoPendiente, 0);
+    });
+
+    test('TransaccionModel conserva deudaId para sincronizar correcciones de abonos', () {
+      final t = TransaccionModel(
+        tipo: 'INGRESO',
+        categoria: 'ABONO_DEUDA',
+        monto: 120000,
+        descripcion: 'Abono deuda directa',
+        deudaId: 'deuda_123',
+        fecha: DateTime(2026, 12, 7),
+      );
+      final restaurado = TransaccionModel.fromMap('tx_1', t.toMap());
+      expect(restaurado.deudaId, 'deuda_123');
     });
   });
 }

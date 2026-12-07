@@ -13,6 +13,7 @@ import '../services/notification_service.dart';
 import '../services/contabilidad_auto_service.dart';
 import '../widgets/progreso_predio_dialog.dart';
 import '../widgets/estado_cuenta_cliente_sheet.dart';
+import '../widgets/gestionar_abonos_servicio_dialog.dart';
 import 'servicios_screen.dart';
 
 class AgendaScreen extends StatefulWidget {
@@ -1133,13 +1134,25 @@ class _AgendaScreenState extends State<AgendaScreen> {
                                     ),
                                   ],
                                 ),
-                                Text(
-                                  _currencyFormat.format(saldoFavorVivo),
-                                  style: const TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.teal,
-                                  ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _currencyFormat.format(saldoFavorVivo),
+                                      style: const TextStyle(
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.teal,
+                                      ),
+                                    ),
+                                    if (saldoFavorVivo > 0)
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: 'Corregir o quitar saldo a favor',
+                                        icon: const Icon(Icons.price_change_outlined, size: 19, color: Colors.orangeAccent),
+                                        onPressed: () => _mostrarDialogoCorregirSaldoAFavor(context, cliente, saldoFavorVivo),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -1429,6 +1442,12 @@ class _AgendaScreenState extends State<AgendaScreen> {
                                   ),
                                   Row(
                                     children: [
+                                      if (s.totalAbonado > 0 || s.pagado)
+                                        IconButton(
+                                          icon: const Icon(Icons.price_change_outlined, size: 18, color: Colors.orangeAccent),
+                                          tooltip: 'Corregir o quitar abono',
+                                          onPressed: () => GestionarAbonosServicioDialog.mostrar(context, s),
+                                        ),
                                       IconButton(
                                         icon: const Icon(Icons.photo_camera_back_outlined, size: 18, color: Color(0xFF00897B)),
                                         tooltip: 'Fotos de Progreso de este Vuelo',
@@ -1470,6 +1489,102 @@ class _AgendaScreenState extends State<AgendaScreen> {
           },
         );
       },
+    );
+  }
+
+  void _mostrarDialogoCorregirSaldoAFavor(
+    BuildContext context,
+    ClienteModel cliente,
+    double saldoActual,
+  ) {
+    final ctrl = TextEditingController(text: saldoActual.toStringAsFixed(0));
+    bool ajustarCaja = true;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.price_change_outlined, color: Colors.orangeAccent),
+              SizedBox(width: 8),
+              Expanded(child: Text('Corregir Saldo a Favor', style: TextStyle(fontSize: 16))),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Cliente: ${cliente.nombre}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text(
+                'Saldo a favor actual: ${_currencyFormat.format(saldoActual)}',
+                style: const TextStyle(fontSize: 12.5, color: Colors.teal, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Nueva cifra de Saldo a Favor (\$)',
+                  prefixText: '\$ ',
+                  helperText: 'Escribe 0 para quitar todo el saldo a favor',
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: ajustarCaja,
+                title: const Text('Ajustar también en Contabilidad (Caja)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                subtitle: const Text('Actualiza los ingresos por anticipo para evitar descuadres', style: TextStyle(fontSize: 11)),
+                onChanged: (v) => setDlgState(() => ajustarCaja = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent),
+              onPressed: () async {
+                await ContabilidadAutoService.ajustarSaldoAFavorCliente(
+                  clienteId: cliente.id ?? '',
+                  clienteNombre: cliente.nombre,
+                  saldoAnterior: saldoActual,
+                  nuevoSaldo: 0.0,
+                  ajustarCaja: ajustarCaja,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    const SnackBar(content: Text('Saldo a favor eliminado (\$0) y contabilidad sincronizada.')),
+                  );
+                }
+              },
+              child: const Text('Quitar (\$0)'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final nuevo = double.tryParse(ctrl.text.replaceAll('.', '').replaceAll(',', '').trim());
+                if (nuevo == null || nuevo < 0) return;
+                await ContabilidadAutoService.ajustarSaldoAFavorCliente(
+                  clienteId: cliente.id ?? '',
+                  clienteNombre: cliente.nombre,
+                  saldoAnterior: saldoActual,
+                  nuevoSaldo: nuevo,
+                  ajustarCaja: ajustarCaja,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    SnackBar(content: Text('Saldo a favor actualizado a ${_currencyFormat.format(nuevo)}.')),
+                  );
+                }
+              },
+              child: const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
